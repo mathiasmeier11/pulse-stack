@@ -1,0 +1,253 @@
+import CloudKit
+import CoreData
+import PulseStackCore
+import SwiftData
+import SwiftUI
+
+/// Un enregistrement par produit, par prise et pour les réglages : iCloud fusionne donc élément par élément.
+/// CloudKit exige des valeurs par défaut et interdit les contraintes d'unicité : les doublons sont traités au chargement.
+@Model
+final class Item {
+    var key: String = ""
+    var kind: String = ""
+    var payload: Data = Data()
+    var updatedAt: Date = Date.distantPast
+    @Attribute(.externalStorage) var photo: Data?
+
+    init(key: String, kind: String) { self.key = key; self.kind = kind }
+}
+
+@MainActor
+@Observable
+final class AppStore {
+    private(set) var state = AppState()
+    /// Santé : uniquement sur cet appareil, jamais dans iCloud.
+    var profile = Profile() { didSet { if profile != oldValue { saveProfile(); reschedule() } } }
+    var onboarded: Bool { didSet { UserDefaults.standard.set(onboarded, forKey: "onboarded") } }
+    var reminders: Bool { didSet { UserDefaults.standard.set(reminders, forKey: "reminders"); reschedule() } }
+    private(set) var today = Day(Date())
+    private(set) var cloudStatus = "Vérification…"
+    private(set) var saveError: String?
+
+    @ObservationIgnored private let container: ModelContainer
+    @ObservationIgnored private var context: ModelContext
+    @ObservationIgnored private var items: [String: Item] = [:]
+    @ObservationIgnored private var images: [UUID: UIImage] = [:]
+    @ObservationIgnored private var reloadTask: Task<Void, Never>?
+    @ObservationIgnored private var reminderTask: Task<Void, Never>?
+    @ObservationIgnored private let cloud: Bool
+    static let cloudID = "iCloud.ch.mathiasmeier.pulsestack"
+
+    init() {
+        let test = LaunchOptions.demo || LaunchOptions.fresh
+        var usesCloud = !test
+        let schema = Schema([Item.self])
+        var made: ModelContainer?
+        if test {
+            made = try? ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+        } else {
+            made = try? ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, cloudKitDatabase: .private(Self.cloudID)))
+            if made == nil { // iCloud indisponible : l'app reste utilisable en local
+                usesCloud = false
+                made = try? ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, cloudKitDatabase: .none))
+            }
+        }
+        guard let made else { fatalError("Impossible d'ouvrir la base de données") }
+        container = made
+        context = ModelContext(made)
+        cloud = usesCloud
+        onboarded = test ? LaunchOptions.demo : UserDefaults.standard.bool(forKey: "onboarded")
+        reminders = test ? false : UserDefaults.standard.bool(forKey: "reminders")
+        if !test, let data = try? Data(contentsOf: Self.profileURL), let p = try? JSONDecoder().decode(Profile.self, from: data) { profile = p }
+        reload()
+        if LaunchOptions.demo { loadStarter(); profile.weight = 70; profile.diet = .noFish }
+        NotificationCenter.default.addObserver(forName: .NSPersistentStoreRemoteChange, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.scheduleReload() }
+        }
+        Task { await refreshCloudStatus() }
+    }
+
+    // MARK: Lecture
+
+    var plan: [Intake] { Planner.plan(state, profile, on: today) }
+    var alerts: [StockAlert] { Planner.alerts(state, profile, today: today) }
+    var suggestions: [Suggestion] { Planner.suggestions(state, profile, today: today) }
+    var questions: [Question] { Planner.questions(state) }
+    func plan(on day: Day) -> [Intake] { Planner.plan(state, profile, on: day) }
+    func product(_ id: UUID) -> Product? { state.products.first { $0.id == id } }
+
+    func refresh() {
+        today = Day(Date())
+        reload()
+        reschedule()
+        Task { await refreshCloudStatus() }
+    }
+
+    /// Les écritures iCloud arrivent par rafales : on regroupe les rechargements.
+    private func scheduleReload() {
+        reloadTask?.cancel()
+        reloadTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            if !Task.isCancelled { self?.reload(); self?.reschedule() }
+        }
+    }
+
+    private func reload() {
+        context = ModelContext(container)
+        guard let all = try? context.fetch(FetchDescriptor<Item>(sortBy: [SortDescriptor(\.updatedAt, order: .reverse)])) else { return }
+        items = [:]
+        images = [:]
+        var new = AppState()
+        var duplicates = false
+        let decoder = JSONDecoder()
+        for item in all {
+            if let kept = items[item.key] { // le plus récent est déjà retenu
+                if kept.photo == nil, let photo = item.photo { kept.photo = photo }
+                context.delete(item); duplicates = true; continue
+            }
+            items[item.key] = item
+            switch item.kind {
+            case "product": if let p = try? decoder.decode(Product.self, from: item.payload) { new.products.append(p) }
+            case "log": if let l = try? decoder.decode(Log.self, from: item.payload) { new.logs.append(l) }
+            case "settings": if let s = try? decoder.decode(Settings.self, from: item.payload) { new.settings = s }
+            default: break
+            }
+        }
+        new.products.sort { ($0.ingredient.title, $0.brand, $0.name) < ($1.ingredient.title, $1.brand, $1.name) }
+        if duplicates { save() }
+        state = new
+    }
+
+    // MARK: Écriture
+
+    func update(_ change: (inout AppState) -> Void) {
+        var new = state
+        change(&new)
+        let old = state
+        let encoder = JSONEncoder()
+        func put<T: Codable & Equatable>(_ key: String, _ kind: String, _ value: T, _ previous: T?) {
+            if value == previous && items[key] != nil { return }
+            guard let data = try? encoder.encode(value) else { return }
+            let item = items[key] ?? Item(key: key, kind: kind)
+            if items[key] == nil { context.insert(item); items[key] = item }
+            item.payload = data
+            item.updatedAt = Date()
+        }
+        func drop(_ key: String) {
+            if let item = items.removeValue(forKey: key) { context.delete(item) }
+        }
+        let oldProducts = Dictionary(old.products.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for p in new.products { put(Self.key(p.id), "product", p, oldProducts[p.id]) }
+        for id in Set(oldProducts.keys).subtracting(new.products.map(\.id)) { drop(Self.key(id)); images[id] = nil }
+
+        let oldLogs = Dictionary(old.logs.map { (Self.key($0), $0) }, uniquingKeysWith: { a, _ in a })
+        let newLogs = Dictionary(new.logs.map { (Self.key($0), $0) }, uniquingKeysWith: { a, _ in a })
+        for (key, log) in newLogs { put(key, "log", log, oldLogs[key]) }
+        for key in Set(oldLogs.keys).subtracting(newLogs.keys) { drop(key) }
+
+        if new.settings != old.settings { put("settings", "settings", new.settings, old.settings) }
+        save()
+        state = new
+        reschedule()
+    }
+
+    private static func key(_ id: UUID) -> String { "product-\(id.uuidString)" }
+    private static func key(_ l: Log) -> String { "log-\(l.day.key)-\(l.slot.rawValue)-\(l.productID.uuidString)" }
+
+    private func save() {
+        do { try context.save(); saveError = nil } catch { saveError = error.localizedDescription }
+    }
+
+    func toggle(_ intake: Intake) { update { Planner.toggle(&$0, intake) } }
+
+    func put(_ product: Product) {
+        update { s in
+            if let i = s.products.firstIndex(where: { $0.id == product.id }) { s.products[i] = product } else { s.products.append(product) }
+        }
+    }
+
+    func edit(_ id: UUID, _ change: (inout Product) -> Void) {
+        guard var p = product(id) else { return }
+        change(&p)
+        put(p)
+    }
+
+    func delete(_ id: UUID) {
+        update { s in
+            s.products.removeAll { $0.id == id }
+            s.logs.removeAll { $0.productID == id }
+        }
+    }
+
+    func loadStarter() {
+        update { s in
+            let ids = Set(s.products.map(\.id))
+            s.products += Starter.products.filter { !ids.contains($0.id) }
+            if s.settings.sessions.isEmpty { s.settings.sessions = Starter.sessions }
+        }
+    }
+
+    // MARK: Photos
+
+    func image(for p: Product) -> UIImage? {
+        if let image = images[p.id] { return image }
+        var image = items[Self.key(p.id)]?.photo.flatMap(UIImage.init(data:))
+        if image == nil, let name = p.photo { image = UIImage(named: name + ".jpg") }
+        images[p.id] = image
+        return image
+    }
+
+    func setPhoto(_ image: UIImage, for id: UUID) {
+        guard let item = items[Self.key(id)], let data = image.resized(maxSide: 900).jpegData(compressionQuality: 0.7) else { return }
+        item.photo = data
+        item.updatedAt = Date()
+        save()
+        images[id] = UIImage(data: data)
+        state = state // redessine les vues qui affichent la photo
+    }
+
+    // MARK: Profil, iCloud, rappels
+
+    private static var profileURL: URL { URL.applicationSupportDirectory.appending(path: "profile.json") }
+
+    private func saveProfile() {
+        guard !LaunchOptions.demo, !LaunchOptions.fresh, let data = try? JSONEncoder().encode(profile) else { return }
+        try? FileManager.default.createDirectory(at: URL.applicationSupportDirectory, withIntermediateDirectories: true)
+        try? data.write(to: Self.profileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        // Exclu aussi de la sauvegarde iCloud de l'iPhone.
+        var url = Self.profileURL
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
+    }
+
+    private func refreshCloudStatus() async {
+        guard cloud else { cloudStatus = "Désactivé : données sur cet appareil"; return }
+        let status = try? await CKContainer(identifier: Self.cloudID).accountStatus()
+        switch status {
+        case .available: cloudStatus = "Activé"
+        case .noAccount: cloudStatus = "Connecte-toi à iCloud dans Réglages"
+        case .restricted: cloudStatus = "Bloqué sur cet appareil"
+        default: cloudStatus = "Momentanément indisponible"
+        }
+    }
+
+    private func reschedule() {
+        reminderTask?.cancel()
+        let (s, p, d, on) = (state, profile, today, reminders)
+        reminderTask = Task {
+            try? await Task.sleep(for: .milliseconds(400))
+            if !Task.isCancelled { await Reminders.schedule(s, p, from: d, enabled: on) }
+        }
+    }
+}
+
+extension UIImage {
+    func resized(maxSide: CGFloat) -> UIImage {
+        let scale = min(1, maxSide / max(size.width, size.height))
+        let target = CGSize(width: size.width * scale, height: size.height * scale)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: target, format: format).image { _ in draw(in: CGRect(origin: .zero, size: target)) }
+    }
+}

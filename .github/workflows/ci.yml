@@ -1,0 +1,48 @@
+name: CI
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests de la logique
+        run: |
+          set -o pipefail
+          swift test --package-path Core 2>&1 | tee test.log | tail -60 || {
+            grep -E "error:" test.log | sort -u | head -9 | sed "s|^|::error::|"; exit 1; }
+      - name: Compilation de l'app
+        run: |
+          set -o pipefail
+          xcodebuild -project PulseStack.xcodeproj -scheme PulseStack -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build > build.log 2>&1 || {
+            tail -40 build.log; grep -E "error:" build.log | sort -u | head -9 | sed "s|^|::error::|"; exit 1; }
+      - name: Lancement et captures
+        run: |
+          APP=build/Build/Products/Debug-iphonesimulator/PulseStack.app
+          DEV=$(xcrun simctl list devices available | grep -E "iPhone 1[67] Pro \(" | head -1 | grep -oE "[0-9A-F-]{36}")
+          xcrun simctl bootstatus "$DEV" -b
+          xcrun simctl install "$DEV" "$APP"
+          mkdir -p shots
+          shot() { name=$1; shift; xcrun simctl terminate "$DEV" ch.mathiasmeier.pulsestack 2>/dev/null || true
+            xcrun simctl launch "$DEV" ch.mathiasmeier.pulsestack "$@"; sleep 8
+            xcrun simctl spawn "$DEV" launchctl list | grep -q pulsestack || { echo "::error::L'app a planté ($name)"; exit 1; }
+            xcrun simctl io "$DEV" screenshot "shots/$name.png"; }
+          shot 0-accueil -fresh
+          shot 1-aujourdhui -demo -tab 0
+          shot 2-semaine -demo -tab 1
+          shot 3-stock -demo -tab 2
+          shot 4-reglages -demo -tab 3
+          shot 5-questions -demo -tab 0 -ask YES
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captures
+          path: shots
