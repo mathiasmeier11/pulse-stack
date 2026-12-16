@@ -131,6 +131,8 @@ struct TodayView: View {
                     let removed = Planner.removedByRest(store.state, store.profile, on: store.today)
                     Text(removed.isEmpty ? "Planning adapté au repos." : "Planning adapté. Retiré aujourd'hui : \(removed.map(\.title).joined(separator: ", ")).")
                         .font(.footnote).foregroundStyle(Theme.muted)
+                    Text("Ce qui reste se prend aussi un jour de repos. Malade, avec vomissements ou diarrhée ? Mets la créatine en pause par prudence et bois suffisamment.")
+                        .font(.footnote).foregroundStyle(Theme.muted)
                 }
             }
             .card(rest ? Theme.blue.opacity(0.5) : Theme.line)

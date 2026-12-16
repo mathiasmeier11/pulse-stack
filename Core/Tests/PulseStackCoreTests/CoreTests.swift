@@ -132,6 +132,19 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(Planner.plan(s, me, on: thu).count, 5)
     }
 
+    /// Cas réel : gym annulée, créatine oubliée le matin, il est 17 h.
+    func testCancelledGymThenForgottenCreatine() {
+        var s = state()
+        s.settings.setRest(true, on: wed)
+        let plan = Planner.plan(s, me, on: wed)
+        XCTAssertEqual(plan.map(\.product.ingredient), [.creatine, .probiotic])
+        let advice = Planner.catchUp(plan[0], s, now: 17 * 60)
+        XCTAssertTrue(advice.worthIt)
+        XCTAssertEqual(advice.minutes, s.settings.dinner)
+        Planner.adjust(&s, plan[0], to: advice.minutes)
+        XCTAssertEqual(Planner.plan(s, me, on: wed).map(\.product.ingredient), [.probiotic, .creatine])
+    }
+
     func testCatchUpAdvice() {
         var s = state()
         func advice(_ ingredient: Ingredient, _ now: Int, slot: Slot? = nil) -> CatchUp {
