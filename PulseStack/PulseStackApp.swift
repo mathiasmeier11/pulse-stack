@@ -1,9 +1,11 @@
 import SwiftUI
 import PulseStackCore
+import UserNotifications
 
 @main
 struct PulseStackApp: App {
-    @State private var store = AppStore()
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    private let store = AppStore.shared
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
@@ -13,6 +15,29 @@ struct PulseStackApp: App {
                 .tint(Theme.accent)
                 .preferredColorScheme(.dark)
                 .onChange(of: phase) { _, new in if new == .active { store.refresh() } }
+        }
+    }
+}
+
+final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = self
+        Reminders.registerActions()
+        return true
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .sound]
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let content = response.notification.request.content
+        switch response.actionIdentifier {
+        case "snooze": await Reminders.snooze(content)
+        case "taken":
+            guard let d = content.userInfo["day"] as? [Int], d.count == 3, let minutes = content.userInfo["minutes"] as? Int else { return }
+            await AppStore.shared.takeAll(on: Day(d[0], d[1], d[2]), minutes: minutes)
+        default: break
         }
     }
 }

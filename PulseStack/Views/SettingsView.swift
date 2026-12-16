@@ -7,6 +7,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             SwiftUI.Form {
+                ProfileSections()
                 SessionsSection()
                 Section("Journée") {
                     TimeField(title: "Petit-déjeuner", minutes: setting(\.breakfast))
@@ -18,7 +19,6 @@ struct SettingsView: View {
                         if !on { store.reminders = false } else { Task { store.reminders = await Reminders.requestPermission() } }
                     }))
                 } header: { Text("Rappels") } footer: { Text("Prévus 14 jours à l'avance : ouvre l'app au moins une fois par semaine. S'ils ne s'activent pas, autorise les notifications dans Réglages.") }
-                ProfileSections()
                 Section {
                     LabeledContent("Synchronisation", value: store.cloudStatus)
                     if let e = store.saveError { Text(e).foregroundStyle(Theme.red) }
@@ -74,9 +74,23 @@ struct SessionEditor: View {
     var body: some View {
         NavigationStack {
             SwiftUI.Form {
-                Section("Entraînement") {
-                    TextField("Nom (ex. Street workout)", text: $session.name)
-                    Picker("Type", selection: $session.focus) {
+                Section("Quel sport ?") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(Sport.presets, id: \.name) { sport in
+                                let on = session.name == sport.name
+                                Button { session.name = sport.name; session.focus = sport.focus } label: {
+                                    Label(sport.name, systemImage: sport.focus.icon).font(.subheadline.weight(.semibold))
+                                        .padding(.horizontal, 14).padding(.vertical, 10)
+                                        .background(on ? Theme.accent : Theme.line, in: Capsule())
+                                        .foregroundStyle(on ? .black : .white)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    TextField("Ou écris le tien", text: $session.name)
+                    Picker("Type d'effort", selection: $session.focus) {
                         ForEach(Focus.allCases, id: \.self) { Label($0.title, systemImage: $0.icon).tag($0) }
                     }
                 }
@@ -129,6 +143,9 @@ struct ProfileSections: View {
         Section {
             LabeledContent("Poids (kg)") {
                 TextField("?", value: $store.profile.weight, format: .number).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+            }
+            LabeledContent("Taille (cm)") {
+                TextField("?", value: $store.profile.height, format: .number).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
             }
             Picker("Âge", selection: $store.profile.age) { ForEach(AgeBand.allCases, id: \.self) { Text($0.title).tag($0) } }
             Picker("Alimentation", selection: $store.profile.diet) { ForEach(Diet.allCases, id: \.self) { Text($0.title).tag($0) } }

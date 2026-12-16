@@ -8,6 +8,8 @@ struct TodayView: View {
     var body: some View {
         let plan = store.plan
         let taken = plan.filter(\.taken).count
+        TimelineView(.everyMinute) { time in
+        let late = Set(Planner.late(plan, now: minutes(time.date)).map(\.id))
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack(alignment: .center) {
@@ -19,6 +21,7 @@ struct TodayView: View {
                     Spacer()
                     if !plan.isEmpty { ring(taken, plan.count) }
                 }
+                if !plan.isEmpty { status(plan, late: late.count) }
                 sessions
                 if !store.questions.isEmpty { questionCard }
                 ForEach(store.alerts.filter { $0.kind <= .wontFinish }.prefix(2)) { AlertRow(alert: $0) }
@@ -30,9 +33,13 @@ struct TodayView: View {
                         HStack {
                             Text(intakes[0].slot.title).display(.title3)
                             Spacer()
+                            let left = intakes.filter { !$0.taken }
+                            if left.count > 1 {
+                                Button("Tout prendre") { withAnimation(.snappy) { store.take(left) } }.font(.subheadline.weight(.semibold)).buttonStyle(.bordered)
+                            }
                             Text(clock(intakes[0].minutes)).foregroundStyle(Theme.muted).monospacedDigit()
                         }
-                        ForEach(intakes) { IntakeRow(intake: $0) }
+                        ForEach(intakes) { IntakeRow(intake: $0, late: late.contains($0.id)) }
                     }
                 }
                 if let range = store.profile.proteinRange {
@@ -42,8 +49,32 @@ struct TodayView: View {
             }
             .padding(20)
         }
+        }
         .background(Theme.bg)
         .sheet(isPresented: $asking) { QuestionsView() }
+    }
+
+    private func minutes(_ date: Date) -> Int {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: date)
+        return c.hour! * 60 + c.minute!
+    }
+
+    /// Une phrase qui dit où tu en es.
+    private func status(_ plan: [Intake], late: Int) -> some View {
+        let left = plan.filter { !$0.taken }
+        return HStack(spacing: 10) {
+            if left.isEmpty {
+                Label("Tout est pris. Bien joué.", systemImage: "checkmark.seal.fill").foregroundStyle(Theme.accent)
+            } else if late > 0 {
+                Label("\(late) en retard", systemImage: "exclamationmark.circle.fill").foregroundStyle(Theme.orange)
+            } else if let next = left.first {
+                Label("Prochaine prise à \(clock(next.minutes))", systemImage: "clock.fill").foregroundStyle(Theme.accent)
+            }
+            Spacer()
+            if store.streak > 1 { Label("\(store.streak) jours", systemImage: "flame.fill").foregroundStyle(Theme.yellow) }
+        }
+        .fontWeight(.semibold)
+        .font(.subheadline)
     }
 
     private func groups(_ plan: [Intake]) -> [(String, [Intake])] {
@@ -98,36 +129,62 @@ struct TodayView: View {
     }
 }
 
+/// Maintiens la carte : elle se remplit de vert, puis la prise est validée. Le rond à droite fait pareil d'un simple toucher.
 struct IntakeRow: View {
     @Environment(AppStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var intake: Intake
+    var late = false
+    @State private var pressing = false
+    @State private var pop = false
 
     var body: some View {
         let p = intake.product
-        Button { store.toggle(intake) } label: {
-            HStack(spacing: 14) {
-                ProductImage(product: p, size: 60)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(p.name).fontWeight(.semibold).strikethrough(intake.taken)
-                    Text(intake.doseText).display(.title3).foregroundStyle(Theme.accent)
-                    HStack(spacing: 6) {
-                        Text(p.brand)
-                        if p.ingredient.optional { Text("· facultatif") }
-                        if p.needsCheck(on: intake.day) { Text("· à contrôler").foregroundStyle(Theme.orange) }
-                    }
-                    .font(.caption).foregroundStyle(Theme.muted)
+        HStack(spacing: 14) {
+            ProductImage(product: p, size: 60).scaleEffect(pop ? 1.15 : 1)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(p.name).fontWeight(.semibold).strikethrough(intake.taken)
+                Text(intake.doseText).display(.title3).foregroundStyle(Theme.accent)
+                HStack(spacing: 4) {
+                    Text(p.brand)
+                    if late { Text("· en retard").foregroundStyle(Theme.orange) }
+                    if p.ingredient.optional { Text("· facultatif") }
+                    if p.needsCheck(on: intake.day) { Text("· à contrôler").foregroundStyle(Theme.orange) }
                 }
-                .multilineTextAlignment(.leading)
-                Spacer(minLength: 0)
-                Image(systemName: intake.taken ? "checkmark.circle.fill" : "circle")
-                    .font(.title).foregroundStyle(intake.taken ? Theme.accent : Theme.muted)
-                    .contentTransition(.symbolEffect(.replace))
+                .font(.caption).foregroundStyle(Theme.muted)
             }
-            .card(intake.taken ? Theme.accent.opacity(0.5) : Theme.line)
+            Spacer(minLength: 0)
+            Button { confirm() } label: {
+                Image(systemName: intake.taken ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 32)).foregroundStyle(intake.taken ? Theme.accent : Theme.muted)
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(p.name), \(intake.doseText)").accessibilityValue(intake.taken ? "Pris" : "À prendre")
         }
-        .buttonStyle(.plain)
+        .padding(16)
+        .background {
+            GeometryReader { g in
+                Theme.card
+                Theme.accent.opacity(0.28)
+                    .frame(width: intake.taken || pressing ? g.size.width : 0)
+                    .animation(pressing ? .linear(duration: 0.45) : .snappy, value: pressing)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(intake.taken ? Theme.accent : late ? Theme.orange.opacity(0.6) : Theme.line))
+        .contentShape(RoundedRectangle(cornerRadius: 20))
+        .onLongPressGesture(minimumDuration: 0.45) { if !intake.taken { confirm() } } onPressingChanged: { pressing = $0 && !intake.taken }
         .sensoryFeedback(.success, trigger: intake.taken) { _, now in now }
-        .accessibilityValue(intake.taken ? "Pris" : "À prendre")
+    }
+
+    private func confirm() {
+        let taking = !intake.taken
+        withAnimation(.snappy) { store.toggle(intake) }
+        guard taking, !reduceMotion else { return }
+        withAnimation(.spring(duration: 0.2)) { pop = true }
+        withAnimation(.spring(duration: 0.35, bounce: 0.5).delay(0.2)) { pop = false }
     }
 }
 

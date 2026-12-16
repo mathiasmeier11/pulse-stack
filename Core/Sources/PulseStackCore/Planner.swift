@@ -102,6 +102,21 @@ public enum Planner {
         return out.sorted { rank($0) < rank($1) }
     }
 
+    /// Prises en retard : non cochées une heure après l'heure prévue.
+    public static func late(_ plan: [Intake], now minutes: Int) -> [Intake] {
+        plan.filter { !$0.taken && $0.minutes + 60 <= minutes }
+    }
+
+    /// Jours d'affilée avec au moins une prise essentielle. Aujourd'hui ne casse pas la série tant qu'il n'est pas fini.
+    public static func streak(_ state: AppState, today: Day) -> Int {
+        let essential = Set(state.products.filter { !$0.ingredient.optional }.map(\.id))
+        let days = Set(state.logs.filter { essential.contains($0.productID) }.map(\.day))
+        var day = days.contains(today) ? today : today.adding(days: -1)
+        var n = 0
+        while days.contains(day) { n += 1; day = day.adding(days: -1) }
+        return n
+    }
+
     /// Coche ou décoche une prise et met le stock à jour.
     public static func toggle(_ state: inout AppState, _ intake: Intake) {
         let index = state.products.firstIndex { $0.id == intake.product.id }

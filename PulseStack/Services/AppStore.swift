@@ -20,6 +20,7 @@ final class Item {
 @MainActor
 @Observable
 final class AppStore {
+    static let shared = AppStore()
     private(set) var state = AppState()
     /// Santé : uniquement sur cet appareil, jamais dans iCloud.
     var profile = Profile() { didSet { if profile != oldValue { saveProfile(); reschedule() } } }
@@ -159,6 +160,14 @@ final class AppStore {
     }
 
     func toggle(_ intake: Intake) { update { Planner.toggle(&$0, intake) } }
+
+    func take(_ intakes: [Intake]) {
+        update { s in for i in intakes where !i.taken { Planner.toggle(&s, i) } }
+    }
+
+    func takeAll(on day: Day, minutes: Int) { take(plan(on: day).filter { $0.minutes == minutes }) }
+
+    var streak: Int { Planner.streak(state, today: today) }
 
     func put(_ product: Product) {
         update { s in

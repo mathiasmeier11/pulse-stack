@@ -85,6 +85,17 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(Planner.plan(s, me, on: sun).map(\.minutes), [450, 1170])
     }
 
+    func testLateAndStreak() {
+        var s = state()
+        XCTAssertEqual(Planner.late(Planner.plan(s, me, on: thu), now: 509).count, 0)
+        XCTAssertEqual(Planner.late(Planner.plan(s, me, on: thu), now: 510).count, 2)
+        for d in [-2, -1] { let day = thu.adding(days: d); Planner.toggle(&s, Planner.plan(s, me, on: day)[0]) }
+        XCTAssertEqual(Planner.streak(s, today: thu), 2)
+        Planner.toggle(&s, Planner.plan(s, me, on: thu)[0])
+        XCTAssertEqual(Planner.streak(s, today: thu), 3)
+        XCTAssertEqual(Planner.streak(s, today: thu.adding(days: 2)), 0)
+    }
+
     func testQuestions() {
         let q = Planner.questions(state())
         XCTAssertTrue(q.contains { $0.field == .expiry }); XCTAssertTrue(q.contains { $0.field == .dose })

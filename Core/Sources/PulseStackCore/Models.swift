@@ -244,6 +244,16 @@ public enum Focus: String, Codable, CaseIterable, Sendable {
     }
 }
 
+/// Sports proposés au questionnaire. Le type d'effort est prérempli et reste modifiable.
+public enum Sport {
+    public static let presets: [(name: String, focus: Focus)] = [
+        ("Street workout", .strength), ("Musculation", .strength), ("Gymnastique artistique", .gymnastics),
+        ("Course à pied", .running), ("Vélo", .cardio), ("Natation", .cardio), ("Escalade", .strength),
+        ("Parkour", .agility), ("Sport collectif", .agility), ("Arts martiaux", .agility), ("HIIT", .cardio),
+        ("Yoga", .flexibility), ("Souplesse", .flexibility),
+    ]
+}
+
 /// Un entraînement récurrent, entièrement configurable.
 public struct Session: Codable, Identifiable, Hashable, Sendable {
     public var id: UUID
@@ -362,6 +372,8 @@ public enum Goal: String, Codable, CaseIterable, Sendable {
 /// Données personnelles de santé : JAMAIS synchronisées avec iCloud (App Store Review Guideline 5.1.3).
 public struct Profile: Codable, Equatable, Sendable {
     public var weight: Double?
+    /// cm
+    public var height: Double?
     public var age: AgeBand = .adult
     public var diet: Diet = .omnivore
     public var goals: Set<Goal> = [.performance, .health]

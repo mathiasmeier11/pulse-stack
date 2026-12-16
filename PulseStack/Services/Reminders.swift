@@ -2,6 +2,22 @@ import PulseStackCore
 import UserNotifications
 
 enum Reminders {
+    static let category = "intake"
+
+    /// Boutons sous la notification : tout cocher ou reporter sans ouvrir l'app.
+    static func registerActions() {
+        UNUserNotificationCenter.current().setNotificationCategories([UNNotificationCategory(
+            identifier: category,
+            actions: [UNNotificationAction(identifier: "taken", title: "C'est pris ✓", options: [.authenticationRequired]),
+                      UNNotificationAction(identifier: "snooze", title: "Dans 30 min")],
+            intentIdentifiers: [])])
+    }
+
+    static func snooze(_ content: UNNotificationContent) async {
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 30 * 60, repeats: false)
+        try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "snooze-\(UUID().uuidString)", content: content, trigger: trigger))
+    }
+
     static func requestPermission() async -> Bool {
         (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
     }
@@ -16,7 +32,7 @@ enum Reminders {
             let moments = Dictionary(grouping: Planner.plan(state, profile, on: day).filter { !$0.taken }, by: \.minutes)
             for (minutes, intakes) in moments.sorted(by: { $0.key < $1.key }) where day.date(minutes: minutes) > Date() {
                 requests.append(request("intake-\(day.key)-\(minutes)", intakes[0].slot.title,
-                                        intakes.map { "\($0.product.ingredient.title) : \($0.doseText)" }.joined(separator: "\n"), day, minutes))
+                                        intakes.map { "\($0.product.ingredient.title) : \($0.doseText)" }.joined(separator: "\n"), day, minutes, intake: true))
             }
         }
         requests = Array(requests.prefix(50))
@@ -33,15 +49,21 @@ enum Reminders {
             }
         }
         if Task.isCancelled { return }
-        center.removeAllPendingNotificationRequests()
+        // Les reports « dans 30 min » sont conservés.
+        let old = await center.pendingNotificationRequests().map(\.identifier).filter { !$0.hasPrefix("snooze-") }
+        center.removePendingNotificationRequests(withIdentifiers: old)
         for r in requests + stock.prefix(10) { try? await center.add(r) }
     }
 
-    private static func request(_ id: String, _ title: String, _ body: String, _ day: Day, _ minutes: Int) -> UNNotificationRequest {
+    private static func request(_ id: String, _ title: String, _ body: String, _ day: Day, _ minutes: Int, intake: Bool = false) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
         content.sound = .default
+        if intake {
+            content.categoryIdentifier = category
+            content.userInfo = ["day": [day.year, day.month, day.day], "minutes": minutes]
+        }
         let when = DateComponents(year: day.year, month: day.month, day: day.day, hour: minutes / 60, minute: minutes % 60)
         return UNNotificationRequest(identifier: id, content: content, trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: false))
     }
