@@ -5,11 +5,14 @@ struct TodayView: View {
     @Environment(AppStore.self) private var store
     @State private var asking = LaunchOptions.demo && UserDefaults.standard.bool(forKey: "ask")
 
+    @State private var forgotten: Intake?
+
     var body: some View {
         let plan = store.plan
         let taken = plan.filter(\.taken).count
         TimelineView(.everyMinute) { time in
-        let late = Set(Planner.late(plan, now: minutes(time.date)).map(\.id))
+        let now = minutes(time.date)
+        let late = Set(Planner.late(plan, now: now).map(\.id))
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack(alignment: .center) {
@@ -31,7 +34,7 @@ struct TodayView: View {
                 ForEach(groups(plan), id: \.0) { _, intakes in
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            Text(intakes[0].slot.title).display(.title3)
+                            Text(intakes[0].moved ? "À rattraper" : intakes[0].slot.title).display(.title3)
                             Spacer()
                             let left = intakes.filter { !$0.taken }
                             if left.count > 1 {
@@ -39,9 +42,12 @@ struct TodayView: View {
                             }
                             Text(clock(intakes[0].minutes)).foregroundStyle(Theme.muted).monospacedDigit()
                         }
-                        ForEach(intakes) { IntakeRow(intake: $0, late: late.contains($0.id)) }
+                        ForEach(intakes) { i in
+                            IntakeRow(intake: i, late: late.contains(i.id), onForgot: !i.taken && i.minutes <= now ? { forgotten = i } : nil)
+                        }
                     }
                 }
+                if !store.dropped.isEmpty { droppedList }
                 if let range = store.profile.proteinRange {
                     Label("Objectif protéines : \(range.lowerBound) à \(range.upperBound) g par jour, aliments compris", systemImage: "fork.knife")
                         .font(.footnote).foregroundStyle(Theme.muted)
@@ -52,6 +58,7 @@ struct TodayView: View {
         }
         .background(Theme.bg)
         .sheet(isPresented: $asking) { QuestionsView() }
+        .sheet(item: $forgotten) { CatchUpView(intake: $0) }
     }
 
     private func minutes(_ date: Date) -> Int {
@@ -78,7 +85,7 @@ struct TodayView: View {
     }
 
     private func groups(_ plan: [Intake]) -> [(String, [Intake])] {
-        Dictionary(grouping: plan) { "\($0.minutes + 10000)-\($0.slot.rawValue)" }.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
+        Dictionary(grouping: plan) { "\($0.minutes + 10000)-\($0.moved ? "m" : String($0.slot.rawValue))" }.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
     }
 
     private func ring(_ done: Int, _ total: Int) -> some View {
@@ -93,21 +100,56 @@ struct TodayView: View {
         .accessibilityElement().accessibilityLabel("\(done) prises sur \(total)")
     }
 
-    private var sessions: some View {
-        ForEach(store.state.settings.scheduled(on: store.today)) { s in
-            let skipped = store.state.settings.isSkipped(s, on: store.today)
-            HStack(spacing: 12) {
-                Image(systemName: s.focus.icon).foregroundStyle(skipped ? Theme.muted : Theme.accent).frame(width: 28)
-                VStack(alignment: .leading) {
-                    Text(s.name).fontWeight(.semibold).strikethrough(skipped)
-                    Text("\(clock(s.start)) · \(s.duration) min · \(s.focus.title)").font(.subheadline).foregroundStyle(Theme.muted)
+    @ViewBuilder private var sessions: some View {
+        let settings = store.state.settings
+        let scheduled = settings.scheduled(on: store.today)
+        if !scheduled.isEmpty {
+            let rest = settings.isRest(on: store.today)
+            VStack(alignment: .leading, spacing: 14) {
+                ForEach(scheduled) { s in
+                    let skipped = settings.isSkipped(s, on: store.today)
+                    HStack(spacing: 12) {
+                        Image(systemName: s.focus.icon).foregroundStyle(skipped ? Theme.muted : Theme.accent).frame(width: 28)
+                        VStack(alignment: .leading) {
+                            Text(s.name).fontWeight(.semibold).strikethrough(skipped)
+                            Text("\(clock(s.start)) · \(s.duration) min · \(s.focus.title)").font(.subheadline).foregroundStyle(Theme.muted)
+                        }
+                        Spacer()
+                        if scheduled.count > 1 {
+                            Button(skipped ? "Rétablir" : "Annuler") {
+                                withAnimation(.snappy) { store.update { $0.settings.setSkipped(!skipped, s, on: store.today) } }
+                            }
+                            .font(.subheadline).buttonStyle(.bordered)
+                        }
+                    }
                 }
-                Spacer()
-                Button(skipped ? "Rétablir" : "Annuler") { store.update { $0.settings.setSkipped(!skipped, s, on: store.today) } }
-                    .font(.subheadline).buttonStyle(.bordered)
+                Divider()
+                Toggle(isOn: Binding(get: { rest }, set: { on in withAnimation(.snappy) { store.setRest(on, on: store.today) } })) {
+                    Label("Je ne m'entraîne pas aujourd'hui", systemImage: "bed.double.fill").font(.subheadline.weight(.semibold))
+                }
+                if rest {
+                    let removed = Planner.removedByRest(store.state, store.profile, on: store.today)
+                    Text(removed.isEmpty ? "Planning adapté au repos." : "Planning adapté. Retiré aujourd'hui : \(removed.map(\.title).joined(separator: ", ")).")
+                        .font(.footnote).foregroundStyle(Theme.muted)
+                }
             }
-            .card()
+            .card(rest ? Theme.blue.opacity(0.5) : Theme.line)
         }
+    }
+
+    private var droppedList: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Sauté aujourd'hui").display(.title3)
+            ForEach(store.dropped) { i in
+                HStack(spacing: 12) {
+                    ProductImage(product: i.product, size: 34).opacity(0.5)
+                    Text(i.product.name).foregroundStyle(Theme.muted)
+                    Spacer()
+                    Button("Rétablir") { withAnimation(.snappy) { store.restore(i) } }.font(.subheadline).buttonStyle(.bordered)
+                }
+            }
+        }
+        .card()
     }
 
     private var questionCard: some View {
@@ -135,12 +177,38 @@ struct IntakeRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var intake: Intake
     var late = false
+    /// Présent dès que l'heure prévue est passée.
+    var onForgot: (() -> Void)?
     @State private var pressing = false
     @State private var pop = false
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            main
+            if let onForgot {
+                Button { onForgot() } label: { Label("J'ai oublié", systemImage: "arrow.uturn.forward.circle.fill").font(.subheadline.weight(.semibold)) }
+                    .buttonStyle(.bordered).tint(Theme.orange)
+            }
+        }
+        .padding(16)
+        .background {
+            GeometryReader { g in
+                Theme.card
+                Theme.accent.opacity(0.28)
+                    .frame(width: intake.taken || pressing ? g.size.width : 0)
+                    .animation(pressing ? .linear(duration: 0.45) : .snappy, value: pressing)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(intake.taken ? Theme.accent : late ? Theme.orange.opacity(0.6) : Theme.line))
+        .contentShape(RoundedRectangle(cornerRadius: 20))
+        .onLongPressGesture(minimumDuration: 0.45) { if !intake.taken { confirm() } } onPressingChanged: { pressing = $0 && !intake.taken }
+        .sensoryFeedback(.success, trigger: intake.taken) { _, now in now }
+    }
+
+    private var main: some View {
         let p = intake.product
-        HStack(spacing: 14) {
+        return HStack(spacing: 14) {
             ProductImage(product: p, size: 60).scaleEffect(pop ? 1.15 : 1)
             VStack(alignment: .leading, spacing: 2) {
                 Text(p.name).fontWeight(.semibold).strikethrough(intake.taken)
@@ -163,20 +231,6 @@ struct IntakeRow: View {
             .buttonStyle(.plain)
             .accessibilityLabel("\(p.name), \(intake.doseText)").accessibilityValue(intake.taken ? "Pris" : "À prendre")
         }
-        .padding(16)
-        .background {
-            GeometryReader { g in
-                Theme.card
-                Theme.accent.opacity(0.28)
-                    .frame(width: intake.taken || pressing ? g.size.width : 0)
-                    .animation(pressing ? .linear(duration: 0.45) : .snappy, value: pressing)
-            }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(intake.taken ? Theme.accent : late ? Theme.orange.opacity(0.6) : Theme.line))
-        .contentShape(RoundedRectangle(cornerRadius: 20))
-        .onLongPressGesture(minimumDuration: 0.45) { if !intake.taken { confirm() } } onPressingChanged: { pressing = $0 && !intake.taken }
-        .sensoryFeedback(.success, trigger: intake.taken) { _, now in now }
     }
 
     private func confirm() {

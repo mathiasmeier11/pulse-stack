@@ -299,6 +299,16 @@ public struct Settings: Codable, Equatable, Sendable {
         if on { skipped.insert(Self.key(day, s)) } else { skipped.remove(Self.key(day, s)) }
     }
 
+    /// Jour normalement entraîné, mais déclaré sans entraînement.
+    public func isRest(on day: Day) -> Bool {
+        let all = scheduled(on: day)
+        return !all.isEmpty && all.allSatisfy { isSkipped($0, on: day) }
+    }
+
+    public mutating func setRest(_ on: Bool, on day: Day) {
+        for s in scheduled(on: day) { setSkipped(on, s, on: day) }
+    }
+
     /// Séances prévues ce jour-là, annulées comprises.
     public func scheduled(on day: Day) -> [Session] {
         sessions.filter { $0.days.contains(day.weekday) && (!$0.pickOne || chosenDay($0, week: day) == day.weekday) }
@@ -417,11 +427,18 @@ public struct Log: Codable, Hashable, Sendable {
     }
 }
 
+/// Prise oubliée : déplacée à une autre heure, ou sautée si `minutes` est nil. Ne vaut que pour ce jour.
+public struct Adjustment: Codable, Hashable, Sendable {
+    public var day: Day, slot: Slot, group: String, minutes: Int?
+    public var key: String { "\(day.key)-\(slot.rawValue)-\(group)" }
+}
+
 public struct AppState: Codable, Sendable {
     public var products: [Product]
     public var settings: Settings
     public var logs: [Log]
-    public init(products: [Product] = [], settings: Settings = Settings(), logs: [Log] = []) {
-        self.products = products; self.settings = settings; self.logs = logs
+    public var adjustments: [Adjustment]
+    public init(products: [Product] = [], settings: Settings = Settings(), logs: [Log] = [], adjustments: [Adjustment] = []) {
+        self.products = products; self.settings = settings; self.logs = logs; self.adjustments = adjustments
     }
 }

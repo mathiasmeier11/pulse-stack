@@ -4,6 +4,7 @@ App iOS qui organise tes compléments alimentaires : quoi prendre, quand, combie
 
 ## Fonctions
 - **Aujourd'hui** : prises du jour, dose et photo du pot, à cocher.
+- **Imprévus** : « Je ne m'entraîne pas » adapte le planning du jour ; « J'ai oublié » dit si la prise a encore du sens et quand.
 - **Semaine** : planning calé sur tes entraînements (type, jours, heure, durée), avec choix « samedi ou dimanche ».
 - **Stock** : photo de l'étiquette, péremption, quantité restante et alertes.
 - **Questions** : l'app demande elle-même ce qui lui manque.

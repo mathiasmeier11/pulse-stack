@@ -31,7 +31,7 @@ enum Reminders {
             let day = today.adding(days: offset)
             let moments = Dictionary(grouping: Planner.plan(state, profile, on: day).filter { !$0.taken }, by: \.minutes)
             for (minutes, intakes) in moments.sorted(by: { $0.key < $1.key }) where day.date(minutes: minutes) > Date() {
-                requests.append(request("intake-\(day.key)-\(minutes)", intakes[0].slot.title,
+                requests.append(request("intake-\(day.key)-\(minutes)", intakes[0].moved ? "À rattraper" : intakes[0].slot.title,
                                         intakes.map { "\($0.product.ingredient.title) : \($0.doseText)" }.joined(separator: "\n"), day, minutes, intake: true))
             }
         }

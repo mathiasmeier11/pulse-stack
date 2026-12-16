@@ -96,6 +96,63 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(Planner.streak(s, today: thu.adding(days: 2)), 0)
     }
 
+    func testRestDayRemovesTrainingIntakes() {
+        var s = state()
+        XCTAssertFalse(s.settings.isRest(on: thu))
+        s.settings.setRest(true, on: thu)
+        XCTAssertTrue(s.settings.isRest(on: thu))
+        XCTAssertEqual(Planner.plan(s, me, on: thu).map(\.product.ingredient), [.creatine, .probiotic])
+        XCTAssertEqual(Planner.removedByRest(s, me, on: thu), [.collagen, .eaa, .whey])
+        XCTAssertFalse(s.settings.isRest(on: thu.adding(days: 1)), "seul ce jour change")
+        s.settings.setRest(false, on: thu)
+        XCTAssertEqual(Planner.plan(s, me, on: thu).count, 5)
+        XCTAssertFalse(s.settings.isRest(on: sun), "un jour sans séance n'est pas une annulation")
+    }
+
+    func testMoveAndDropForgottenIntake() {
+        var s = state()
+        let creatine = Planner.plan(s, me, on: thu)[0]
+        Planner.adjust(&s, creatine, to: 750)
+        var i = Planner.plan(s, me, on: thu).first { $0.product.ingredient == .creatine }!
+        XCTAssertEqual(i.minutes, 750); XCTAssertTrue(i.moved)
+        XCTAssertFalse(Planner.late(Planner.plan(s, me, on: thu), now: 600).contains { $0.product.ingredient == .creatine })
+        XCTAssertEqual(Planner.plan(s, me, on: thu.adding(days: 1))[0].minutes, 450, "le lendemain ne bouge pas")
+        s.settings.travelling = true // un autre pot de la même famille hérite du déplacement
+        XCTAssertEqual(Planner.plan(s, me, on: thu).first { $0.product.ingredient == .creatine }?.minutes, 750)
+        s.settings.travelling = false
+        Planner.toggle(&s, i)
+        i = Planner.plan(s, me, on: thu).first { $0.product.ingredient == .creatine }!
+        XCTAssertTrue(i.taken); XCTAssertEqual(i.minutes, 750)
+        Planner.toggle(&s, i)
+        Planner.adjust(&s, i, to: nil)
+        XCTAssertFalse(Planner.plan(s, me, on: thu).contains { $0.product.ingredient == .creatine })
+        XCTAssertEqual(Planner.dropped(s, me, on: thu).map(\.product.ingredient), [.creatine])
+        XCTAssertEqual(s.adjustments.count, 1)
+        Planner.restore(&s, i)
+        XCTAssertEqual(Planner.plan(s, me, on: thu).count, 5)
+    }
+
+    func testCatchUpAdvice() {
+        var s = state()
+        func advice(_ ingredient: Ingredient, _ now: Int, slot: Slot? = nil) -> CatchUp {
+            let p = Product(name: "x", ingredient: ingredient, form: .capsule)
+            return Planner.catchUp(Intake(day: thu, slot: slot ?? ingredient.slots[0], minutes: 450, product: p, dose: nil, taken: false), s, now: now)
+        }
+        XCTAssertEqual(advice(.creatine, 600).minutes, 750)
+        XCTAssertEqual(advice(.creatine, 800).minutes, 1170) // dîner
+        XCTAssertEqual(advice(.creatine, 1400).minutes, 1400)
+        XCTAssertTrue(advice(.betaAlanine, 840).worthIt)
+        XCTAssertFalse(advice(.betaAlanine, 1100).worthIt)
+        XCTAssertTrue(advice(.betaAlanine, 1300, slot: .dinner).worthIt)
+        XCTAssertTrue(advice(.eaa, 1100).worthIt); XCTAssertFalse(advice(.eaa, 1200).worthIt)
+        XCTAssertTrue(advice(.arginine, 1050).worthIt); XCTAssertFalse(advice(.arginine, 1090).worthIt)
+        XCTAssertFalse(advice(.caffeine, 1050).worthIt)
+        XCTAssertFalse(advice(.other, 600).worthIt)
+        s.settings.setRest(true, on: thu)
+        XCTAssertFalse(advice(.eaa, 1100).worthIt)
+        for i in Ingredient.allCases { for now in stride(from: 0, to: 1440, by: 45) { XCTAssertGreaterThanOrEqual(advice(i, now).minutes, now) } }
+    }
+
     func testQuestions() {
         let q = Planner.questions(state())
         XCTAssertTrue(q.contains { $0.field == .expiry }); XCTAssertTrue(q.contains { $0.field == .dose })

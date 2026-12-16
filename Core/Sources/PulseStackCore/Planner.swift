@@ -2,6 +2,7 @@ import Foundation
 
 public struct Intake: Identifiable, Hashable, Sendable {
     public var day: Day, slot: Slot, minutes: Int, product: Product, dose: Double?, taken: Bool
+    public var moved = false
     public var id: String { "\(day.key)-\(slot.rawValue)-\(product.id.uuidString)" }
     public var doseText: String { product.text(for: dose) }
 }
@@ -80,14 +81,56 @@ public enum Planner {
         }
     }
 
-    public static func plan(_ state: AppState, _ profile: Profile, on day: Day) -> [Intake] {
+    /// Prises du jour, sans celles qui ont été sautées.
+    public static func plan(_ state: AppState, _ profile: Profile, on day: Day) -> [Intake] { split(state, profile, on: day).plan }
+
+    /// Prises sautées volontairement ce jour-là.
+    public static func dropped(_ state: AppState, _ profile: Profile, on day: Day) -> [Intake] { split(state, profile, on: day).dropped }
+
+    static func split(_ state: AppState, _ profile: Profile, on day: Day) -> (plan: [Intake], dropped: [Intake]) {
+        let changes = Dictionary(state.adjustments.filter { $0.day == day }.map { ($0.key, $0) }, uniquingKeysWith: { _, b in b })
+        var plan: [Intake] = [], dropped: [Intake] = []
+        for var i in base(state, profile, on: day) {
+            if let change = changes[adjustmentKey(i)] {
+                if let m = change.minutes { i.minutes = m; i.moved = true } else if !i.taken { dropped.append(i); continue }
+            }
+            plan.append(i)
+        }
+        func rank(_ i: Intake) -> (Int, Int, Int, String) { (i.minutes, i.slot.rawValue, i.product.ingredient.optional ? 1 : 0, i.product.name) }
+        return (plan.sorted { rank($0) < rank($1) }, dropped)
+    }
+
+    static func adjustmentKey(_ i: Intake) -> String { Adjustment(day: i.day, slot: i.slot, group: groupKey(i.product), minutes: nil).key }
+
+    /// Déplace la prise ; `minutes` nil = la sauter.
+    public static func adjust(_ state: inout AppState, _ i: Intake, to minutes: Int?) {
+        restore(&state, i)
+        state.adjustments.append(Adjustment(day: i.day, slot: i.slot, group: groupKey(i.product), minutes: minutes))
+    }
+
+    public static func restore(_ state: inout AppState, _ i: Intake) {
+        let key = adjustmentKey(i)
+        state.adjustments.removeAll { $0.key == key }
+    }
+
+    /// Ce que le repos retire du planning de ce jour.
+    public static func removedByRest(_ state: AppState, _ profile: Profile, on day: Day) -> [Ingredient] {
+        var training = state
+        training.settings.setRest(false, on: day)
+        let kept = Set(plan(state, profile, on: day).map(\.product.ingredient))
+        var out: [Ingredient] = []
+        for i in plan(training, profile, on: day).map(\.product.ingredient) where !kept.contains(i) && !out.contains(i) { out.append(i) }
+        return out
+    }
+
+    static func base(_ state: AppState, _ profile: Profile, on day: Day) -> [Intake] {
         let byID = Dictionary(state.products.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var out: [Intake] = []
         // Ce qui a été pris reste affiché, même si le pot est vide ou si les réglages changent.
         var done: Set<String> = []
         for l in state.logs where l.day == day {
             guard let p = byID[l.productID] else { continue }
-            let session = state.settings.session(for: p.ingredient, on: day)
+            let session = state.settings.session(for: p.ingredient, on: day) ?? state.settings.scheduled(on: day).first
             out.append(Intake(day: day, slot: l.slot, minutes: minutes(l.slot, session, day, state.settings), product: p, dose: l.amount ?? dose(p, session), taken: true))
             done.insert("\(groupKey(p))-\(l.slot.rawValue)")
         }
@@ -98,8 +141,7 @@ public enum Planner {
                 out.append(Intake(day: day, slot: slot, minutes: minutes(slot, session, day, state.settings), product: p, dose: dose(p, session), taken: false))
             }
         }
-        func rank(_ i: Intake) -> (Int, Int, Int, String) { (i.minutes, i.slot.rawValue, i.product.ingredient.optional ? 1 : 0, i.product.name) }
-        return out.sorted { rank($0) < rank($1) }
+        return out
     }
 
     /// Prises en retard : non cochées une heure après l'heure prévue.

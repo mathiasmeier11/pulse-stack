@@ -110,6 +110,7 @@ final class AppStore {
             switch item.kind {
             case "product": if let p = try? decoder.decode(Product.self, from: item.payload) { new.products.append(p) }
             case "log": if let l = try? decoder.decode(Log.self, from: item.payload) { new.logs.append(l) }
+            case "adjustment": if let a = try? decoder.decode(Adjustment.self, from: item.payload) { new.adjustments.append(a) }
             case "settings": if let s = try? decoder.decode(Settings.self, from: item.payload) { new.settings = s }
             default: break
             }
@@ -124,6 +125,7 @@ final class AppStore {
     func update(_ change: (inout AppState) -> Void) {
         var new = state
         change(&new)
+        new.adjustments.removeAll { $0.day < today.adding(days: -7) } // ne servent que le jour même
         let old = state
         let encoder = JSONEncoder()
         func put<T: Codable & Equatable>(_ key: String, _ kind: String, _ value: T, _ previous: T?) {
@@ -146,6 +148,11 @@ final class AppStore {
         for (key, log) in newLogs { put(key, "log", log, oldLogs[key]) }
         for key in Set(oldLogs.keys).subtracting(newLogs.keys) { drop(key) }
 
+        let oldChanges = Dictionary(old.adjustments.map { ("adjust-" + $0.key, $0) }, uniquingKeysWith: { _, b in b })
+        let newChanges = Dictionary(new.adjustments.map { ("adjust-" + $0.key, $0) }, uniquingKeysWith: { _, b in b })
+        for (key, a) in newChanges { put(key, "adjustment", a, oldChanges[key]) }
+        for key in Set(oldChanges.keys).subtracting(newChanges.keys) { drop(key) }
+
         if new.settings != old.settings { put("settings", "settings", new.settings, old.settings) }
         save()
         state = new
@@ -160,6 +167,13 @@ final class AppStore {
     }
 
     func toggle(_ intake: Intake) { update { Planner.toggle(&$0, intake) } }
+
+    /// Déplace une prise oubliée ; nil = la sauter.
+    func adjust(_ intake: Intake, to minutes: Int?) { update { Planner.adjust(&$0, intake, to: minutes) } }
+    func restore(_ intake: Intake) { update { Planner.restore(&$0, intake) } }
+    var dropped: [Intake] { Planner.dropped(state, profile, on: today) }
+
+    func setRest(_ on: Bool, on day: Day) { update { $0.settings.setRest(on, on: day) } }
 
     func take(_ intakes: [Intake]) {
         update { s in for i in intakes where !i.taken { Planner.toggle(&s, i) } }

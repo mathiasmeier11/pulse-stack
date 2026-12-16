@@ -61,6 +61,13 @@ struct WeekView: View {
                     if i.taken { Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent) }
                 }
             }
+            if day >= store.today && !store.state.settings.scheduled(on: day).isEmpty {
+                let rest = store.state.settings.isRest(on: day)
+                Button { withAnimation(.snappy) { store.setRest(!rest, on: day) } } label: {
+                    Label(rest ? "Finalement, je m'entraîne" : "Je ne m'entraîne pas", systemImage: rest ? "figure.run" : "bed.double.fill")
+                }
+                .font(.subheadline).buttonStyle(.bordered).tint(rest ? Theme.blue : Theme.muted)
+            }
         }
         .card(day == store.today ? Theme.accent.opacity(0.5) : Theme.line)
     }

@@ -36,7 +36,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         case "snooze": await Reminders.snooze(content)
         case "taken":
             guard let d = content.userInfo["day"] as? [Int], d.count == 3, let minutes = content.userInfo["minutes"] as? Int else { return }
-            await AppStore.shared.takeAll(on: Day(d[0], d[1], d[2]), minutes: minutes)
+            AppStore.shared.takeAll(on: Day(d[0], d[1], d[2]), minutes: minutes)
         default: break
         }
     }
