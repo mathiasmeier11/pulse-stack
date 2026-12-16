@@ -288,6 +288,19 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(g.ingredient, .eaa); XCTAssertEqual(g.total, 400)
     }
 
+    /// Données écrites par la toute première version : elles doivent rester lisibles à chaque mise à jour.
+    func testFirstVersionDataStillLoads() throws {
+        let id = "5A7C0000-0000-4000-8000-000000000003"
+        let product = #"{"id":"\#(id)","name":"Créatine","brand":"nu3","ingredient":"creatine","form":"powder","dose":5,"doseHint":"","remaining":320,"expiry":{"year":2026,"month":5,"day":31},"strictDate":false,"checkedOn":{"year":2026,"month":12,"day":16},"inPlan":true,"discarded":false,"photo":"seed-creatine-nu3"}"#
+        let settings = #"{"sessions":[{"id":"\#(id)","name":"Gym","focus":"gymnastics","days":[3],"pickOne":false,"start":1080,"duration":120}],"choices":{},"skipped":[],"breakfast":450,"dinner":1170,"travelling":false}"#
+        let log = #"{"day":{"year":2026,"month":12,"day":16},"slot":0,"productID":"\#(id)","amount":5}"#
+        let d = JSONDecoder()
+        let p = try d.decode(Product.self, from: Data(product.utf8))
+        XCTAssertEqual(p.remaining, 320); XCTAssertEqual(p.expiry, Day(2026, 5, 31)); XCTAssertEqual(p.checkedOn, wed)
+        XCTAssertEqual(try d.decode(Settings.self, from: Data(settings.utf8)).sessions.first?.duration, 120)
+        XCTAssertEqual(try d.decode(Log.self, from: Data(log.utf8)).amount, 5)
+    }
+
     func testStateRoundTrip() throws {
         var s = state()
         s.settings.choose(7, for: s.settings.sessions[2], week: wed)
