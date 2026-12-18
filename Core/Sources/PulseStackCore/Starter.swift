@@ -31,15 +31,15 @@ public enum Starter {
         ]
     }
 
-    /// Achats du 18 décembre 2026, ajoutés par un bouton dans Stock. Rien n'est inventé : une date ou une dose non lue reste vide.
+    /// Achats du 18 décembre 2026, ajoutés par un bouton dans Stock. Dates et doses lues sur les étiquettes.
     public static var purchases: [Product] {
         [
             Product(id: id(14), name: "Vitamine D3 (25 µg)", brand: "Conviva", ingredient: .vitaminD, form: .capsule, dose: 1, remaining: 40, expiry: .lastOfMonth(2027, 4), photo: "seed-vitamine-d3"),
             Product(id: id(15), name: "Oméga-3 (300 mg EPA + DHA)", brand: "Conviva", ingredient: .omega3, form: .capsule, dose: 1, remaining: 30, expiry: .lastOfMonth(2029, 5), photo: "seed-omega3"),
-            Product(id: id(16), name: "Multivitamines", brand: "Conviva", ingredient: .multivitamin, form: .gummy, dose: 4, remaining: 60, photo: "seed-multivitamines"),
+            Product(id: id(16), name: "Multivitamines", brand: "Conviva", ingredient: .multivitamin, form: .gummy, dose: 4, remaining: 60, expiry: .lastOfMonth(2027, 8), photo: "seed-multivitamines"),
             Product(id: id(17), name: "Citrate de magnésium (375 mg)", brand: "Conviva", ingredient: .magnesium, form: .tablet, dose: 0.5, remaining: 28, expiry: .lastOfMonth(2029, 7), photo: "seed-magnesium"),
-            Product(id: id(18), name: "Calcium + magnésium + D", brand: "Conviva", ingredient: .calcium, form: .tablet, remaining: 30, expiry: .lastOfMonth(2028, 9), photo: "seed-calcium"),
-            Product(id: id(19), name: "Électrolytes", brand: "Conviva", ingredient: .electrolytes, form: .tablet, dose: 1, remaining: 20, photo: "seed-electrolytes"),
+            Product(id: id(18), name: "Calcium + magnésium + D", brand: "Conviva", ingredient: .calcium, form: .tablet, dose: 1, remaining: 30, expiry: .lastOfMonth(2028, 9), photo: "seed-calcium"),
+            Product(id: id(19), name: "Électrolytes", brand: "Conviva", ingredient: .electrolytes, form: .tablet, dose: 1, remaining: 20, expiry: .lastOfMonth(2028, 9), photo: "seed-electrolytes"),
         ]
     }
 

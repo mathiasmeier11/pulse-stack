@@ -172,6 +172,7 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(Starter.missingPurchases(s).count, 6)
         s.products += Starter.missingPurchases(s)
         XCTAssertTrue(Starter.missingPurchases(s).isEmpty)
+        XCTAssertTrue(Planner.questions(AppState(products: Starter.purchases)).isEmpty, "tout est complet")
         func ingredients(_ d: Day, _ slot: Slot) -> Set<Ingredient> { Set(Planner.plan(s, me, on: d).filter { $0.slot == slot }.map(\.product.ingredient)) }
         XCTAssertEqual(ingredients(sun, .breakfast), [.creatine, .probiotic, .vitaminD, .omega3, .multivitamin])
         XCTAssertEqual(ingredients(sun, .dinner), [.magnesium])
