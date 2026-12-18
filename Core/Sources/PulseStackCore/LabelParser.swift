@@ -8,7 +8,7 @@ public struct LabelGuess: Equatable, Sendable {
 /// Interprète le texte lu sur un pot. Ce ne sont que des propositions, toujours confirmées par l'utilisateur.
 public enum LabelParser {
     static let brands = ["nu3": "nu3", "nu³": "nu3", "sponser": "Sponser", "esn": "ESN", "optimum nutrition": "Optimum Nutrition",
-                         "inkospor": "Inkospor", "decathlon": "Decathlon", "burgerstein": "Burgerstein", "myprotein": "Myprotein"]
+                         "inkospor": "Inkospor", "decathlon": "Decathlon", "burgerstein": "Burgerstein", "myprotein": "Myprotein", "conviva": "Conviva"]
 
     /// L'ordre compte : les noms précis avant les termes génériques.
     static let keywords: [(Ingredient, [String])] = [
@@ -24,6 +24,11 @@ public enum LabelParser {
         (.spirulina, ["spirulin"]),
         (.probiotic, ["biotic", "biotique", "living strains", "lactobacill"]),
         (.omega3, ["omega-3", "omega 3", "omega3"]),
+        (.electrolytes, ["electrolyt", "elektrolyt"]),
+        (.multivitamin, ["multivitamin", "multi-vitamin", "multi-\nvitamin"]),
+        (.vitaminD, ["vitamin d3", "vitamine d3"]),
+        (.calcium, ["calcium"]),
+        (.magnesium, ["magnesium"]),
         (.vitaminD, ["vitamin d", "vitamine d"]),
         (.caffeine, ["caffein", "cafein", "koffein"]),
     ]
@@ -50,13 +55,16 @@ public enum LabelParser {
         g.ingredient = keywords.first { k in
             k.1.contains { w in w.count <= 4 ? word(w, in: text) : text.contains(w) }
         }?.0
-        if text.contains("capsule") || text.contains("kapsel") || word("caps", in: text) { g.form = .capsule }
+        if text.contains("gummies") || text.contains("gummibonbon") || text.contains("gommes") { g.form = .gummy }
+        else if text.contains("tablett") || text.contains("comprime") { g.form = .tablet }
+        else if text.contains("perlen") || text.contains("perles") || text.contains("gelule") { g.form = .capsule }
+        else if text.contains("capsule") || text.contains("kapsel") || word("caps", in: text) { g.form = .capsule }
         else if text.contains("tablet") || text.contains("comprime") { g.form = .tablet }
         else if text.contains("powder") || text.contains("poudre") || text.contains("pulver") { g.form = .powder }
         else if let i = g.ingredient, [.whey, .maltodextrin, .collagen].contains(i) { g.form = .powder }
 
-        if g.form == .capsule || g.form == .tablet {
-            g.total = matches(#"(\d{2,3})\s*(?:veg\w*\s*)?(?:capsul|kapsel|caps|tablet|comprim)"#, text).compactMap { Double($0[1]) }.max()
+        if let f = g.form, f.portable {
+            g.total = matches(#"(\d{2,3})\s*(?:veg\w*\s*)?(?:capsul|kapsel|caps|gelul|perl|brausetablet|tablet|comprim|gumm|stuck|piece)"#, text).compactMap { Double($0[1]) }.max()
         } else {
             // Poids net : le plus grand poids lu, pour écarter les grammes par portion.
             let kg = matches(#"(\d+(?:[.,]\d+)?)\s*kg\b"#, text).compactMap { Double($0[1].replacingOccurrences(of: ",", with: ".")) }.map { $0 * 1000 }

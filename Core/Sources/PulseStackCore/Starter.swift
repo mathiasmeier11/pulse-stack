@@ -30,4 +30,23 @@ public enum Starter {
             Product(id: id(13), name: "Maltodextrin 100", brand: "Sponser", ingredient: .maltodextrin, form: .powder, photo: "seed-maltodextrine"),
         ]
     }
+
+    /// Achats du 18 décembre 2026, ajoutés par un bouton dans Stock. Rien n'est inventé : une date ou une dose non lue reste vide.
+    public static var purchases: [Product] {
+        [
+            Product(id: id(14), name: "Vitamine D3 (25 µg)", brand: "Conviva", ingredient: .vitaminD, form: .capsule, dose: 1, remaining: 40, expiry: .lastOfMonth(2027, 4), photo: "seed-vitamine-d3"),
+            Product(id: id(15), name: "Oméga-3 (300 mg EPA + DHA)", brand: "Conviva", ingredient: .omega3, form: .capsule, dose: 1, remaining: 30, expiry: .lastOfMonth(2029, 5), photo: "seed-omega3"),
+            Product(id: id(16), name: "Multivitamines", brand: "Conviva", ingredient: .multivitamin, form: .gummy, dose: 4, remaining: 60, photo: "seed-multivitamines"),
+            Product(id: id(17), name: "Citrate de magnésium (375 mg)", brand: "Conviva", ingredient: .magnesium, form: .tablet, dose: 0.5, remaining: 28, expiry: .lastOfMonth(2029, 7), photo: "seed-magnesium"),
+            Product(id: id(18), name: "Calcium + magnésium + D", brand: "Conviva", ingredient: .calcium, form: .tablet, remaining: 30, expiry: .lastOfMonth(2028, 9), photo: "seed-calcium"),
+            Product(id: id(19), name: "Électrolytes", brand: "Conviva", ingredient: .electrolytes, form: .tablet, dose: 1, remaining: 20, photo: "seed-electrolytes"),
+        ]
+    }
+
+    /// Achats pas encore ajoutés, seulement pour qui a chargé la liste de départ.
+    public static func missingPurchases(_ state: AppState) -> [Product] {
+        let have = Set(state.products.map(\.id))
+        guard products.contains(where: { have.contains($0.id) }) else { return [] }
+        return purchases.filter { !have.contains($0.id) }
+    }
 }

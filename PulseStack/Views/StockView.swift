@@ -5,6 +5,7 @@ struct StockView: View {
     @Environment(AppStore.self) private var store
     @State private var editing: Product?
     @State private var adding: Product?
+    @AppStorage("purchasesDone") private var purchasesDone = false
 
     var body: some View {
         let products = store.state.products
@@ -16,6 +17,7 @@ struct StockView: View {
                     Button { adding = Product(name: "", ingredient: .other, form: .powder) } label: { Label("Ajouter", systemImage: "camera.fill").fontWeight(.bold) }
                         .buttonStyle(.borderedProminent).foregroundStyle(.black)
                 }
+                if !purchasesDone { purchases }
                 ForEach(store.alerts) { AlertRow(alert: $0) }
                 section("Dans le planning", products.filter { $0.inPlan && !$0.discarded })
                 section("Hors planning", products.filter { !$0.inPlan && !$0.discarded })
@@ -36,6 +38,29 @@ struct StockView: View {
         .background(Theme.bg)
         .sheet(item: $editing) { ProductEditor(product: $0, isNew: false) }
         .sheet(item: $adding) { ProductEditor(product: $0, isNew: true) }
+    }
+
+    @ViewBuilder private var purchases: some View {
+        let new = Starter.missingPurchases(store.state)
+        if !new.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                Label("Tes nouveaux achats", systemImage: "bag.fill").display(.title3).foregroundStyle(Theme.accent)
+                ForEach(new) { p in
+                    HStack(spacing: 12) {
+                        ProductImage(product: p, size: 40)
+                        Text(p.name).font(.subheadline.weight(.medium))
+                        Spacer()
+                        Text(p.remaining.map { "\(Product.number($0)) \(p.form.unit($0))" } ?? "").font(.caption).foregroundStyle(Theme.muted)
+                    }
+                }
+                Button { withAnimation(.snappy) { store.addPurchases(); purchasesDone = true } } label: {
+                    Text("Ajouter les \(new.count) au stock").fontWeight(.bold).frame(maxWidth: .infinity).padding(.vertical, 6)
+                }
+                .buttonStyle(.borderedProminent).foregroundStyle(.black)
+                Button("Non merci") { purchasesDone = true }.font(.subheadline).frame(maxWidth: .infinity)
+            }
+            .card(Theme.accent.opacity(0.5))
+        }
     }
 
     @ViewBuilder private func section(_ title: String, _ products: [Product]) -> some View {

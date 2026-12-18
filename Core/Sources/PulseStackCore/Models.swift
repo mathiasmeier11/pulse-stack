@@ -1,7 +1,7 @@
 import Foundation
 
 /// Produits qui font double emploi : un seul pot à la fois par famille.
-public enum Family: String, Codable, Sendable { case creatine, aminos }
+public enum Family: String, Codable, Sendable { case creatine, aminos, magnesium }
 
 public enum Slot: Int, Codable, CaseIterable, Comparable, Sendable {
     case breakfast, before, during, after, dinner
@@ -18,12 +18,13 @@ public enum Slot: Int, Codable, CaseIterable, Comparable, Sendable {
 }
 
 public enum Form: String, Codable, CaseIterable, Sendable {
-    case powder, capsule, tablet, liquid
+    case powder, capsule, tablet, gummy, liquid
     public var title: String {
         switch self {
         case .powder: return "Poudre"
         case .capsule: return "Capsules"
         case .tablet: return "Comprimés"
+        case .gummy: return "Gommes"
         case .liquid: return "Liquide"
         }
     }
@@ -33,16 +34,18 @@ public enum Form: String, Codable, CaseIterable, Sendable {
         case .powder: return "g"
         case .capsule: return many ? "capsules" : "capsule"
         case .tablet: return many ? "comprimés" : "comprimé"
+        case .gummy: return many ? "gommes" : "gomme"
         case .liquid: return "ml"
         }
     }
     /// Facile à emporter
-    public var portable: Bool { self == .capsule || self == .tablet }
+    public var portable: Bool { self == .capsule || self == .tablet || self == .gummy }
 }
 
 public enum Ingredient: String, Codable, CaseIterable, Sendable {
     case creatine, whey, maltodextrin, probiotic, collagen, eaa, bcaa
     case arginine, carnitine, spirulina, vitaminD, omega3, betaAlanine, vitaminB12, electrolytes, caffeine, other
+    case multivitamin, magnesium, calcium
 
     public var title: String {
         switch self {
@@ -61,6 +64,9 @@ public enum Ingredient: String, Codable, CaseIterable, Sendable {
         case .betaAlanine: return "Bêta-alanine"
         case .vitaminB12: return "Vitamine B12"
         case .electrolytes: return "Électrolytes"
+        case .multivitamin: return "Multivitamines"
+        case .magnesium: return "Magnésium"
+        case .calcium: return "Calcium + magnésium"
         case .caffeine: return "Caféine"
         case .other: return "Autre"
         }
@@ -70,6 +76,7 @@ public enum Ingredient: String, Codable, CaseIterable, Sendable {
         switch self {
         case .creatine: return .creatine
         case .eaa, .bcaa: return .aminos
+        case .magnesium, .calcium: return .magnesium
         default: return nil
         }
     }
@@ -83,7 +90,7 @@ public enum Ingredient: String, Codable, CaseIterable, Sendable {
         case .eaa, .arginine, .carnitine, .collagen: return 6
         case .whey, .spirulina: return 3
         case .probiotic: return 2
-        case .vitaminD, .omega3, .betaAlanine, .vitaminB12, .electrolytes, .caffeine, .other: return 0
+        case .vitaminD, .omega3, .betaAlanine, .vitaminB12, .electrolytes, .caffeine, .other, .multivitamin, .magnesium, .calcium: return 0
         }
     }
 
@@ -100,11 +107,12 @@ public enum Ingredient: String, Codable, CaseIterable, Sendable {
 
     public var slots: [Slot] {
         switch self {
-        case .creatine, .probiotic, .vitaminD, .omega3, .vitaminB12, .carnitine, .spirulina, .other: return [.breakfast]
+        case .creatine, .probiotic, .vitaminD, .omega3, .vitaminB12, .multivitamin, .carnitine, .spirulina, .other: return [.breakfast]
         case .collagen, .arginine, .caffeine: return [.before]
         case .eaa, .bcaa, .maltodextrin, .electrolytes: return [.during]
         case .whey: return [.after]
         case .betaAlanine: return [.breakfast, .dinner]
+        case .magnesium, .calcium: return [.dinner]
         }
     }
 
@@ -120,7 +128,7 @@ public enum Ingredient: String, Codable, CaseIterable, Sendable {
     /// Entre dans le planning sans action de l'utilisateur.
     public var plannedByDefault: Bool {
         switch self {
-        case .arginine, .carnitine, .spirulina, .caffeine, .other: return false
+        case .arginine, .carnitine, .spirulina, .caffeine, .calcium, .other: return false
         default: return true
         }
     }
@@ -149,7 +157,10 @@ public enum Ingredient: String, Codable, CaseIterable, Sendable {
         case .omega3: return "250 à 500 mg d'EPA + DHA par jour si tu manges peu de poisson. L'huile d'algue convient."
         case .betaAlanine: return "3,2 g par jour en deux prises, au moins 4 semaines. Les picotements sont bénins."
         case .vitaminB12: return "Nécessaire si tu manges végane. Dose de l'étiquette."
-        case .electrolytes: return "Utile pour les efforts longs avec forte transpiration."
+        case .electrolytes: return "Utile si tu transpires beaucoup pendant un effort long. Sinon, l'eau suffit. Respecte le maximum de l'étiquette."
+        case .multivitamin: return "Facultatif si tu manges varié. Contient souvent déjà de la vitamine D et de la B12."
+        case .magnesium: return "Facultatif. Au-delà de 250 mg par jour en complément, il peut donner la diarrhée. Un demi-comprimé de 375 mg en apporte environ 190."
+        case .calcium: return "Utile seulement si tu manges peu de produits laitiers. Jamais le même jour que le magnésium seul."
         case .caffeine: return "Environ 3 mg par kg, sans dépasser 200 mg par prise. Pas le soir : réserve-la aux compétitions ou aux séances en journée."
         case .other: return "Suis la dose de l'étiquette."
         }
@@ -238,7 +249,7 @@ public enum Focus: String, Codable, CaseIterable, Sendable {
         case .eaa, .bcaa, .arginine: return self == .strength || self == .gymnastics
         case .whey, .collagen, .caffeine: return self != .flexibility
         case .maltodextrin: return self != .flexibility
-        case .electrolytes: return self == .running || self == .cardio
+        case .electrolytes: return self != .flexibility
         default: return true
         }
     }
@@ -322,7 +333,8 @@ public struct Settings: Codable, Equatable, Sendable {
         sessions(on: day).filter { s in
             guard s.focus.supports(i) else { return false }
             switch i {
-            case .maltodextrin, .electrolytes: return s.duration >= 90
+            case .maltodextrin: return s.duration >= 90
+            case .electrolytes: return s.duration >= (s.focus == .running || s.focus == .cardio ? 90 : 120)
             case .caffeine: return s.start < 15 * 60 // protège le sommeil
             case .whey, .collagen, .eaa, .bcaa, .arginine: return s.duration >= 30
             default: return true
@@ -404,7 +416,7 @@ public struct Profile: Codable, Equatable, Sendable {
         if approved.contains(i) { return nil }
         let sport: Set<Ingredient> = [.creatine, .eaa, .bcaa, .arginine, .carnitine, .betaAlanine, .caffeine]
         if age == .under18 && sport.contains(i) { return "Déconseillé avant 18 ans sans avis médical." }
-        if conditions.contains(.kidney) && [.creatine, .whey, .eaa, .bcaa, .arginine, .collagen, .electrolytes, .vitaminD].contains(i) { return "Reins : demande un avis médical." }
+        if conditions.contains(.kidney) && [.creatine, .whey, .eaa, .bcaa, .arginine, .collagen, .electrolytes, .vitaminD, .magnesium, .calcium, .multivitamin].contains(i) { return "Reins : demande un avis médical." }
         if conditions.contains(.heart) && [.arginine, .caffeine, .electrolytes, .carnitine, .omega3].contains(i) { return "Cœur ou tension : demande un avis médical." }
         if conditions.contains(.liver) && [.carnitine, .arginine, .spirulina, .creatine].contains(i) { return "Foie : demande un avis médical." }
         if conditions.contains(.immune) && [.probiotic, .spirulina].contains(i) { return "Immunité affaiblie : demande un avis médical." }

@@ -29,6 +29,10 @@ extension Planner {
             return yes(meal, "L'heure compte peu pour la créatine : c'est la régularité qui fait effet. Prends-la avec ton prochain repas.")
         case .vitaminD, .omega3:
             return yes(meal, "Ça marche aussi bien plus tard, de préférence avec un repas qui contient un peu de gras.")
+        case .multivitamin:
+            return yes(meal, "L'heure n'a pas d'importance. Prends-les avec ton prochain repas.")
+        case .magnesium, .calcium:
+            return yes(meal, "L'heure compte peu. Prends-le avec ton prochain repas et un grand verre d'eau, sans doubler demain.")
         case .vitaminB12:
             return yes(meal, "L'heure n'a pas d'importance. Prends-la avec ton prochain repas.")
         case .probiotic:

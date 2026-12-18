@@ -210,6 +210,8 @@ final class AppStore {
         }
     }
 
+    func addPurchases() { update { $0.products += Starter.missingPurchases($0) } }
+
     // MARK: Photos
 
     func image(for p: Product) -> UIImage? {

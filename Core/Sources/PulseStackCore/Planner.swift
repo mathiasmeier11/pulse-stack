@@ -33,10 +33,10 @@ public enum Planner {
     static let soonDays = 60
     static let rebuyDays = 14
 
-    /// Ordre d'utilisation dans une famille : EAA avant BCAA, forme adaptée au déplacement, puis limite la plus proche.
+    /// Ordre d'utilisation dans une famille : EAA avant BCAA, magnésium seul avant calcium, forme adaptée au déplacement, puis limite la plus proche.
     static func ordered(_ products: [Product], travelling: Bool) -> [Product] {
         func rank(_ p: Product) -> (Int, Int, Day, String) {
-            (p.ingredient == .bcaa ? 1 : 0, travelling && !p.form.portable ? 1 : 0, p.limit ?? Day(9999, 12, 31), p.name)
+            (p.ingredient == .bcaa || p.ingredient == .calcium ? 1 : 0, travelling && !p.form.portable ? 1 : 0, p.limit ?? Day(9999, 12, 31), p.name)
         }
         return products.sorted { rank($0) < rank($1) }
     }

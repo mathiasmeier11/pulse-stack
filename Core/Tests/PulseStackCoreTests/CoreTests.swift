@@ -166,6 +166,48 @@ final class CoreTests: XCTestCase {
         for i in Ingredient.allCases { for now in stride(from: 0, to: 1440, by: 45) { XCTAssertGreaterThanOrEqual(advice(i, now).minutes, now) } }
     }
 
+    func testDecemberPurchases() {
+        var s = state()
+        XCTAssertTrue(Starter.missingPurchases(AppState()).isEmpty)
+        XCTAssertEqual(Starter.missingPurchases(s).count, 6)
+        s.products += Starter.missingPurchases(s)
+        XCTAssertTrue(Starter.missingPurchases(s).isEmpty)
+        func ingredients(_ d: Day, _ slot: Slot) -> Set<Ingredient> { Set(Planner.plan(s, me, on: d).filter { $0.slot == slot }.map(\.product.ingredient)) }
+        XCTAssertEqual(ingredients(sun, .breakfast), [.creatine, .probiotic, .vitaminD, .omega3, .multivitamin])
+        XCTAssertEqual(ingredients(sun, .dinner), [.magnesium])
+        XCTAssertFalse(ingredients(thu, .during).contains(.electrolytes), "séance de 80 min")
+        s.settings.sessions[0].duration = 120
+        XCTAssertTrue(ingredients(thu, .during).contains(.electrolytes))
+        let mg = Planner.plan(s, me, on: sun).first { $0.product.ingredient == .magnesium }!
+        XCTAssertEqual(mg.doseText, "0,5 comprimé")
+        // Même avec le calcium activé, un seul des deux par jour.
+        let i = s.products.firstIndex { $0.ingredient == .calcium }!
+        s.products[i].inPlan = true
+        XCTAssertEqual(ingredients(sun, .dinner), [.magnesium])
+        XCTAssertEqual(Planner.suggestions(s, me, today: wed).map(\.ingredient), [.betaAlanine])
+        // 40 perles : fin le 27 janvier, rachat signalé deux semaines avant
+        let d3 = s.products.first { $0.ingredient == .vitaminD }!
+        XCTAssertEqual(Planner.finishDates(s, me, today: Day(2026, 12, 18))[d3.id], Day(2027, 1, 27))
+    }
+
+    func testConvivaLabels() {
+        var g = LabelParser.parse(["conviva", "health & life", "Vitamin", "D3", "Vitamin D3 Perlen", "40 Perlen · perles"])
+        XCTAssertEqual(g.ingredient, .vitaminD); XCTAssertEqual(g.form, .capsule); XCTAssertEqual(g.total, 40); XCTAssertEqual(g.brand, "Conviva")
+        g = LabelParser.parse(["conviva", "Multi-", "vitamin", "Gummies", "Die Vitamine B6, B12, C und D", "60 Stück · pièces"])
+        XCTAssertEqual(g.ingredient, .multivitamin); XCTAssertEqual(g.form, .gummy); XCTAssertEqual(g.total, 60)
+        g = LabelParser.parse(["Calcium", "+Magnesium", "+Vitamin D", "15 Brausetabletten", "comprimés effervescents"])
+        XCTAssertEqual(g.ingredient, .calcium); XCTAssertEqual(g.form, .tablet); XCTAssertEqual(g.total, 15)
+        g = LabelParser.parse(["Magnesium", "Citrat", "14 Brausetabletten"])
+        XCTAssertEqual(g.ingredient, .magnesium); XCTAssertEqual(g.total, 14)
+        g = LabelParser.parse(["Electrolytes", "Mit Magnesiumcitrat", "20 Brausetabletten"])
+        XCTAssertEqual(g.ingredient, .electrolytes); XCTAssertEqual(g.total, 20)
+        g = LabelParser.parse(["Omega 3", "Fischöl", "30 Kapseln · gélules · capsule"])
+        XCTAssertEqual(g.ingredient, .omega3); XCTAssertEqual(g.form, .capsule); XCTAssertEqual(g.total, 30)
+        XCTAssertEqual(LabelParser.expiry(["260518-1", "05/2029"]), Day(2029, 5, 31))
+        XCTAssertEqual(LabelParser.expiry(["09.2028", "L26251", "03:28"]), Day(2028, 9, 30))
+        XCTAssertEqual(LabelParser.expiry(["L6197//2", "07.2029"]), Day(2029, 7, 31))
+    }
+
     func testQuestions() {
         let q = Planner.questions(state())
         XCTAssertTrue(q.contains { $0.field == .expiry }); XCTAssertTrue(q.contains { $0.field == .dose })
