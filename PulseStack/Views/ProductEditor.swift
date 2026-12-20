@@ -57,7 +57,7 @@ struct ProductEditor: View {
                 }
             }
             .onChange(of: product.ingredient) { old, new in
-                if product.inPlan == old.plannedByDefault { product.inPlan = new.plannedByDefault }
+                if product.inPlan == store.plannedByDefault(old) { product.inPlan = store.plannedByDefault(new) }
                 if product.form == .powder && product.dose == old.powderDose { product.dose = new.powderDose }
             }
             .onChange(of: product.form) { old, new in
@@ -95,7 +95,7 @@ struct ProductEditor: View {
         var found: [String] = []
         if let i = g.ingredient, product.ingredient == .other {
             product.ingredient = i
-            product.inPlan = i.plannedByDefault
+            product.inPlan = store.plannedByDefault(i)
             if product.name.isEmpty { product.name = i.title }
             found.append("type")
         }

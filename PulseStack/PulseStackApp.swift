@@ -44,11 +44,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
 struct RootView: View {
     @Environment(AppStore.self) private var store
-    @State private var tab = LaunchOptions.tab
 
     var body: some View {
+        @Bindable var store = store
         if store.onboarded {
-            TabView(selection: $tab) {
+            TabView(selection: $store.tab) {
                 TodayView().tabItem { Label("Aujourd'hui", systemImage: "checkmark.circle.fill") }.tag(0)
                 WeekView().tabItem { Label("Semaine", systemImage: "calendar") }.tag(1)
                 StockView().tabItem { Label("Stock", systemImage: "square.stack.3d.up.fill") }.tag(2)

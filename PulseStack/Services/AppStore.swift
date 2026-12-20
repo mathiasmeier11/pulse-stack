@@ -27,6 +27,9 @@ final class AppStore {
     var onboarded: Bool { didSet { UserDefaults.standard.set(onboarded, forKey: "onboarded") } }
     var reminders: Bool { didSet { UserDefaults.standard.set(reminders, forKey: "reminders"); reschedule() } }
     private(set) var today = Day(Date())
+    /// Onglet affiché, et jour à ouvrir dans Aujourd'hui depuis Semaine.
+    var tab = LaunchOptions.tab
+    var requestedDay: Day?
     private(set) var cloudStatus = "Vérification…"
     private(set) var saveError: String?
 
@@ -61,6 +64,7 @@ final class AppStore {
         reminders = test ? false : UserDefaults.standard.bool(forKey: "reminders")
         if !test, let data = try? Data(contentsOf: Self.profileURL), let p = try? JSONDecoder().decode(Profile.self, from: data) { profile = p }
         reload()
+        today = currentDay()
         if LaunchOptions.demo { loadStarter(); profile.weight = 70; profile.diet = .noFish }
         NotificationCenter.default.addObserver(forName: .NSPersistentStoreRemoteChange, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.scheduleReload() }
@@ -77,8 +81,22 @@ final class AppStore {
     func plan(on day: Day) -> [Intake] { Planner.plan(state, profile, on: day) }
     func product(_ id: UUID) -> Product? { state.products.first { $0.id == id } }
 
+    private func currentDay() -> Day { Day.current(startHour: state.settings.dayStartHour) }
+
+    /// Minutes depuis minuit du jour affiché : après minuit, avant le début de la nouvelle journée, on dépasse 24 h.
+    var nowMinutes: Int {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: Date())
+        let m = c.hour! * 60 + c.minute!
+        return Day(Date()) == today ? m : m + 24 * 60
+    }
+
+    /// Appelé chaque minute : change de jour à l'heure réglée, même app ouverte.
+    func refreshDayIfNeeded() { if currentDay() != today { refresh() } }
+
+    func plannedByDefault(_ i: Ingredient) -> Bool { i.plannedByDefault || (i == .calcium && profile.lowDairy == true) }
+
     func refresh() {
-        today = Day(Date())
+        today = currentDay()
         reload()
         reschedule()
         Task { await refreshCloudStatus() }
@@ -125,7 +143,12 @@ final class AppStore {
     func update(_ change: (inout AppState) -> Void) {
         var new = state
         change(&new)
-        new.adjustments.removeAll { $0.day < today.adding(days: -7) } // ne servent que le jour même
+        new.adjustments.removeAll { $0.day < today.adding(days: -Planner.keepAdjustmentDays) }
+        // Un pot qui entre dans le planning n'apparaît pas, non coché, sur les jours d'avant.
+        let before = Dictionary(state.products.map { ($0.id, $0.inPlan) }, uniquingKeysWith: { a, _ in a })
+        for i in new.products.indices where new.products[i].inPlan && before[new.products[i].id] != true && !state.products.isEmpty {
+            new.products[i].planSince = today
+        }
         let old = state
         let encoder = JSONEncoder()
         func put<T: Codable & Equatable>(_ key: String, _ kind: String, _ value: T, _ previous: T?) {
@@ -156,7 +179,14 @@ final class AppStore {
         if new.settings != old.settings { put("settings", "settings", new.settings, old.settings) }
         save()
         state = new
+        if currentDay() != today { today = currentDay() } // heure de début de journée modifiée
         reschedule()
+    }
+
+    /// Peu de produits laitiers : le calcium entre dans le planning et passe avant le citrate de magnésium.
+    func setLowDairy(_ low: Bool) {
+        profile.lowDairy = low
+        update { s in for i in s.products.indices where s.products[i].ingredient == .calcium && !s.products[i].discarded { s.products[i].inPlan = low } }
     }
 
     private static func key(_ id: UUID) -> String { "product-\(id.uuidString)" }

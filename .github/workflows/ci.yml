@@ -46,6 +46,9 @@ jobs:
           shot 3-stock -demo -tab 2
           shot 4-reglages -demo -tab 3
           shot 5-questions -demo -tab 0 -ask YES
+          shot 6-hier -demo -tab 0 -offset -1
+          shot 7-demain -demo -tab 0 -offset 1
+          shot 8-historique -demo -tab 1 -history YES
       - uses: actions/upload-artifact@v4
         if: always()
         with:

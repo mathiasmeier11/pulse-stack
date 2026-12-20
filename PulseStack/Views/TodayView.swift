@@ -7,17 +7,19 @@ struct TodayView: View {
 
     @State private var forgotten: Intake?
     /// Jour affiché, en jours depuis aujourd'hui : 0 = aujourd'hui, -1 = hier.
-    @State private var offset = 0
-    /// Les prises sautées ne sont gardées que 7 jours : on ne remonte pas plus loin.
-    static let maxBack = 7
+    @State private var offset = LaunchOptions.demo ? UserDefaults.standard.integer(forKey: "offset") : 0
+    static let maxBack = Planner.historyDays
+    /// Les jours à venir se consultent (compétition, repos) mais ne se cochent pas.
+    static let maxForward = 7
 
     var body: some View {
         let day = store.today.adding(days: offset)
         let isToday = offset == 0
+        let future = offset > 0
         let plan = store.plan(on: day)
         let taken = plan.filter(\.taken).count
-        TimelineView(.everyMinute) { time in
-        let now = minutes(time.date)
+        TimelineView(.everyMinute) { _ in
+        let now = store.nowMinutes
         let late = isToday ? Set(Planner.late(plan, now: now).map(\.id)) : []
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
@@ -31,13 +33,17 @@ struct TodayView: View {
                     Spacer()
                     if !plan.isEmpty { ring(taken, plan.count) }
                 }
-                if !isToday {
+                if offset < 0 {
                     Label("Jour passé : tu peux encore cocher ou décocher. Le stock suit.", systemImage: "clock.arrow.circlepath")
                         .font(.footnote).foregroundStyle(Theme.muted)
+                } else if future {
+                    Label("Jour à venir : aperçu. Tu peux annoncer un repos ou une compétition.", systemImage: "calendar.badge.clock")
+                        .font(.footnote).foregroundStyle(Theme.muted)
                 }
-                if !plan.isEmpty { status(plan, late: late.count, past: !isToday) }
+                if !plan.isEmpty && !future { status(plan, late: late.count, past: !isToday) }
                 sessions(day)
                 if isToday {
+                    if store.profile.lowDairy == nil { dairyCard }
                     if !store.questions.isEmpty { questionCard }
                     ForEach(store.alerts.filter { $0.kind <= .wontFinish }.prefix(2)) { AlertRow(alert: $0) }
                 }
@@ -50,13 +56,14 @@ struct TodayView: View {
                             Text(intakes[0].moved ? "À rattraper" : intakes[0].slot.title).display(.title3)
                             Spacer()
                             let left = intakes.filter { !$0.taken }
-                            if left.count > 1 {
+                            if left.count > 1 && !future {
                                 Button("Tout prendre") { withAnimation(.snappy) { store.take(left) } }.font(.subheadline.weight(.semibold)).buttonStyle(.bordered)
                             }
                             Text(clock(intakes[0].minutes)).foregroundStyle(Theme.muted).monospacedDigit()
                         }
                         ForEach(intakes) { i in
-                            IntakeRow(intake: i, late: late.contains(i.id), onForgot: isToday && !i.taken && i.minutes <= now ? { forgotten = i } : nil)
+                            IntakeRow(intake: i, late: late.contains(i.id), readOnly: future,
+                                      onForgot: isToday && !i.taken && i.minutes <= now && now < 24 * 60 ? { forgotten = i } : nil)
                         }
                     }
                 }
@@ -71,20 +78,56 @@ struct TodayView: View {
         }
         }
         .background(Theme.bg)
+        // Glisser à gauche : jour suivant ; à droite : jour précédent.
+        .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { v in
+            let dx = v.translation.width
+            guard abs(dx) > 80, abs(dx) > 2 * abs(v.translation.height) else { return }
+            move(dx < 0 ? 1 : -1)
+        })
         .onChange(of: store.today) { offset = 0 }
+        .onChange(of: store.requestedDay) { openRequested() }
+        .onAppear { openRequested() }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(30))
+                store.refreshDayIfNeeded()
+            }
+        }
         .sheet(isPresented: $asking) { QuestionsView() }
         .sheet(item: $forgotten) { CatchUpView(intake: $0) }
     }
 
-    private func minutes(_ date: Date) -> Int {
-        let c = Calendar.current.dateComponents([.hour, .minute], from: date)
-        return c.hour! * 60 + c.minute!
+    private func move(_ step: Int) {
+        let new = min(Self.maxForward, max(-Self.maxBack, offset + step))
+        if new != offset { withAnimation(.snappy) { offset = new } }
+    }
+
+    /// Jour touché dans l'onglet Semaine.
+    private func openRequested() {
+        guard let d = store.requestedDay else { return }
+        offset = min(Self.maxForward, max(-Self.maxBack, store.today.days(until: d)))
+        store.requestedDay = nil
+    }
+
+    private var dairyCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label("Une question", systemImage: "questionmark.bubble.fill").fontWeight(.bold).foregroundStyle(Theme.accent)
+            Text("Tu manges peu de produits laitiers (lait, yaourt, fromage) ?").fontWeight(.semibold)
+            Text("Si oui, ton calcium + magnésium + D passe dans le planning, à la place du citrate de magnésium.")
+                .font(.subheadline).foregroundStyle(Theme.muted)
+            HStack {
+                Button("Oui, peu") { withAnimation(.snappy) { store.setLowDairy(true) } }.buttonStyle(.borderedProminent).foregroundStyle(.black)
+                Button("Non, normalement") { withAnimation(.snappy) { store.setLowDairy(false) } }.buttonStyle(.bordered)
+            }
+            .font(.subheadline.weight(.semibold))
+        }
+        .card(Theme.accent.opacity(0.4))
     }
 
     /// Flèches pour revenir sur les jours passés.
     private var dayBar: some View {
         HStack {
-            Button { withAnimation(.snappy) { offset -= 1 } } label: {
+            Button { move(-1) } label: {
                 Image(systemName: "chevron.left").font(.headline).frame(width: 30, height: 30)
             }
             .disabled(offset <= -Self.maxBack)
@@ -94,10 +137,10 @@ struct TodayView: View {
                 Button("Aujourd'hui") { withAnimation(.snappy) { offset = 0 } }.font(.subheadline.weight(.semibold))
             }
             Spacer()
-            Button { withAnimation(.snappy) { offset += 1 } } label: {
+            Button { move(1) } label: {
                 Image(systemName: "chevron.right").font(.headline).frame(width: 30, height: 30)
             }
-            .disabled(offset >= 0)
+            .disabled(offset >= Self.maxForward)
             .accessibilityLabel("Jour suivant")
         }
         .buttonStyle(.bordered)
@@ -109,6 +152,7 @@ struct TodayView: View {
         switch offset {
         case 0: return "AUJOURD'HUI"
         case -1: return "HIER"
+        case 1: return "DEMAIN"
         default: return day.date().formatted(.dateTime.weekday(.wide).locale(Locale(identifier: "fr_CH"))).uppercased()
         }
     }
@@ -165,6 +209,14 @@ struct TodayView: View {
                             Text("\(clock(s.start)) · \(s.duration) min · \(s.focus.title)").font(.subheadline).foregroundStyle(Theme.muted)
                         }
                         Spacer()
+                        if !skipped && s.focus != .flexibility {
+                            let competition = settings.isCompetition(s, on: day)
+                            Button {
+                                withAnimation(.snappy) { store.update { $0.settings.setCompetition(!competition, s, on: day) } }
+                            } label: { Image(systemName: competition ? "trophy.fill" : "trophy") }
+                            .buttonStyle(.bordered).tint(competition ? Theme.yellow : Theme.muted)
+                            .accessibilityLabel(competition ? "Compétition, retirer" : "Marquer comme compétition")
+                        }
                         if scheduled.count > 1 {
                             Button(skipped ? "Rétablir" : "Annuler") {
                                 withAnimation(.snappy) { store.update { $0.settings.setSkipped(!skipped, s, on: day) } }
@@ -172,6 +224,10 @@ struct TodayView: View {
                             .font(.subheadline).buttonStyle(.bordered)
                         }
                     }
+                }
+                if scheduled.contains(where: { settings.isCompetition($0, on: day) && !settings.isSkipped($0, on: day) }) {
+                    Label("Compétition : électrolytes ajoutés pendant l'effort, si tu en as en stock.", systemImage: "trophy.fill")
+                        .font(.footnote).foregroundStyle(Theme.yellow)
                 }
                 Divider()
                 Toggle(isOn: Binding(get: { rest }, set: { on in withAnimation(.snappy) { store.setRest(on, on: day) } })) {
@@ -229,6 +285,8 @@ struct IntakeRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var intake: Intake
     var late = false
+    /// Jour à venir : affiché, pas cochable.
+    var readOnly = false
     /// Présent dès que l'heure prévue est passée.
     var onForgot: (() -> Void)?
     @State private var pressing = false
@@ -254,7 +312,7 @@ struct IntakeRow: View {
         .clipShape(RoundedRectangle(cornerRadius: 20))
         .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(intake.taken ? Theme.accent : late ? Theme.orange.opacity(0.6) : Theme.line))
         .contentShape(RoundedRectangle(cornerRadius: 20))
-        .onLongPressGesture(minimumDuration: 0.45) { if !intake.taken { confirm() } } onPressingChanged: { pressing = $0 && !intake.taken }
+        .onLongPressGesture(minimumDuration: 0.45) { if !intake.taken && !readOnly { confirm() } } onPressingChanged: { pressing = $0 && !intake.taken && !readOnly }
         .sensoryFeedback(.success, trigger: intake.taken) { _, now in now }
     }
 
@@ -274,6 +332,7 @@ struct IntakeRow: View {
                 .font(.caption).foregroundStyle(Theme.muted)
             }
             Spacer(minLength: 0)
+            if !readOnly {
             Button { confirm() } label: {
                 Image(systemName: intake.taken ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 32)).foregroundStyle(intake.taken ? Theme.accent : Theme.muted)
@@ -282,6 +341,7 @@ struct IntakeRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("\(p.name), \(intake.doseText)").accessibilityValue(intake.taken ? "Pris" : "À prendre")
+            }
         }
     }
 

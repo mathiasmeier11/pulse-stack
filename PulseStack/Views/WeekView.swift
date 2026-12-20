@@ -4,6 +4,7 @@ import SwiftUI
 struct WeekView: View {
     @Environment(AppStore.self) private var store
     @State private var offset = 0
+    @State private var history = LaunchOptions.demo && UserDefaults.standard.bool(forKey: "history")
 
     var body: some View {
         let monday = store.today.monday.adding(days: offset * 7)
@@ -17,12 +18,28 @@ struct WeekView: View {
                     Button { offset += 1 } label: { Image(systemName: "chevron.right") }.accessibilityLabel("Semaine suivante")
                 }
                 .buttonStyle(.bordered)
+                Button { history = true } label: {
+                    Label("Historique des 30 derniers jours", systemImage: "chart.bar.fill").fontWeight(.semibold).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered).tint(Theme.accent)
                 ForEach(store.state.settings.sessions.filter { $0.pickOne && $0.days.count > 1 }) { s in picker(s, monday) }
                 ForEach(0..<7, id: \.self) { day($0, monday.adding(days: $0)) }
             }
             .padding(20)
         }
         .background(Theme.bg)
+        .sheet(isPresented: $history) { HistoryView() }
+    }
+
+    /// Les jours ouvrables dans Aujourd'hui : 30 jours en arrière, 7 en avant.
+    private func canOpen(_ day: Day) -> Bool {
+        let n = store.today.days(until: day)
+        return n >= -Planner.historyDays && n <= TodayView.maxForward
+    }
+
+    private func open(_ day: Day) {
+        store.requestedDay = day
+        store.tab = 0
     }
 
     private func picker(_ s: Session, _ monday: Day) -> some View {
@@ -45,6 +62,7 @@ struct WeekView: View {
             HStack {
                 Text(weekdayNames[index].uppercased()).display(.title3).foregroundStyle(day == store.today ? Theme.accent : .white)
                 Text("\(day.day).\(day.month)").foregroundStyle(Theme.muted)
+                if canOpen(day) { Image(systemName: "chevron.right").font(.caption.weight(.bold)).foregroundStyle(Theme.muted) }
                 Spacer()
                 ForEach(store.state.settings.sessions(on: day)) { s in
                     Label(s.focus.title, systemImage: s.focus.icon).font(.caption.weight(.semibold)).foregroundStyle(Theme.accent)
@@ -70,5 +88,8 @@ struct WeekView: View {
             }
         }
         .card(day == store.today ? Theme.accent.opacity(0.5) : Theme.line)
+        .contentShape(Rectangle())
+        .onTapGesture { if canOpen(day) { open(day) } }
+        .accessibilityAction(named: "Ouvrir ce jour") { if canOpen(day) { open(day) } }
     }
 }

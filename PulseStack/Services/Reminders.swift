@@ -22,7 +22,7 @@ enum Reminders {
         (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
     }
 
-    /// iOS garde 64 rappels au plus : 50 pour les prises (14 jours), 10 pour le stock.
+    /// iOS garde 64 rappels au plus : 47 pour les prises (14 jours), 3 rappels du soir, 10 pour le stock.
     static func schedule(_ state: AppState, _ profile: Profile, from today: Day, enabled: Bool) async {
         let center = UNUserNotificationCenter.current()
         guard enabled else { center.removeAllPendingNotificationRequests(); return }
@@ -35,7 +35,21 @@ enum Reminders {
                                         intakes.map { "\($0.product.ingredient.title) : \($0.doseText)" }.joined(separator: "\n"), day, minutes, intake: true))
             }
         }
-        requests = Array(requests.prefix(50))
+        requests = Array(requests.prefix(47))
+        // Rappel du soir : seulement s'il reste des prises, 30 min après la dernière et pas avant 22 h.
+        if state.settings.eveningReminderOn {
+            for offset in 0..<3 {
+                let day = today.adding(days: offset)
+                let plan = Planner.plan(state, profile, on: day)
+                let left = plan.filter { !$0.taken }
+                guard !left.isEmpty, let last = plan.map(\.minutes).max() else { continue }
+                let minutes = min(max(22 * 60, last + 30), 23 * 60 + 50)
+                guard day.date(minutes: minutes) > Date() else { continue }
+                let names = left.map(\.product.ingredient.title)
+                requests.append(request("evening-\(day.key)", left.count == 1 ? "Il te reste 1 prise" : "Il te reste \(left.count) prises",
+                                        names.joined(separator: ", ") + ". Coche ce que tu as pris, ou saute le reste.", day, minutes))
+            }
+        }
         var stock: [UNNotificationRequest] = []
         let finish = Planner.finishDates(state, profile, today: today)
         for p in state.products where p.isUsable(on: today) {

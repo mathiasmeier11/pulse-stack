@@ -9,16 +9,24 @@ struct SettingsView: View {
             SwiftUI.Form {
                 ProfileSections()
                 SessionsSection()
-                Section("Journée") {
+                Section {
                     TimeField(title: "Petit-déjeuner", minutes: setting(\.breakfast))
                     TimeField(title: "Dîner", minutes: setting(\.dinner))
                     Toggle("En déplacement : capsules d'abord", isOn: setting(\.travelling))
+                    Stepper("Nouvelle journée à \(store.state.settings.dayStartHour) h", value: Binding(
+                        get: { store.state.settings.dayStartHour }, set: { h in store.update { $0.settings.dayStart = h } }), in: 0...6)
+                } header: { Text("Journée") } footer: {
+                    Text("Avant cette heure, l'app reste sur la journée de la veille : à 0 h 30, tu peux encore cocher ta prise du soir.")
                 }
                 Section {
                     Toggle("Me rappeler les prises", isOn: Binding(get: { store.reminders }, set: { on in
                         if !on { store.reminders = false } else { Task { store.reminders = await Reminders.requestPermission() } }
                     }))
-                } header: { Text("Rappels") } footer: { Text("Prévus 14 jours à l'avance : ouvre l'app au moins une fois par semaine. S'ils ne s'activent pas, autorise les notifications dans Réglages.") }
+                    if store.reminders {
+                        Toggle("Rappel du soir s'il reste des prises", isOn: Binding(
+                            get: { store.state.settings.eveningReminderOn }, set: { on in store.update { $0.settings.eveningReminder = on } }))
+                    }
+                } header: { Text("Rappels") } footer: { Text("Prévus 14 jours à l'avance : ouvre l'app au moins une fois par semaine. Le rappel du soir arrive vers 22 h, 30 min après ta dernière prise, seulement s'il reste quelque chose à cocher. S'ils ne s'activent pas, autorise les notifications dans Réglages.") }
                 Section {
                     LabeledContent("Synchronisation", value: store.cloudStatus)
                     if let e = store.saveError { Text(e).foregroundStyle(Theme.red) }
@@ -149,7 +157,8 @@ struct ProfileSections: View {
             }
             Picker("Âge", selection: $store.profile.age) { ForEach(AgeBand.allCases, id: \.self) { Text($0.title).tag($0) } }
             Picker("Alimentation", selection: $store.profile.diet) { ForEach(Diet.allCases, id: \.self) { Text($0.title).tag($0) } }
-        } header: { Text("Toi") } footer: { Text("Reste sur cet appareil.") }
+            Toggle("Je mange peu de produits laitiers", isOn: Binding(get: { store.profile.lowDairy == true }, set: { store.setLowDairy($0) }))
+        } header: { Text("Toi") } footer: { Text("Peu de produits laitiers : le calcium + magnésium + D passe dans le planning, avant le citrate de magnésium. Ces infos restent sur cet appareil.") }
         Section("Objectifs") {
             ForEach(Goal.allCases, id: \.self) { g in Toggle(g.title, isOn: member(g, \.goals)) }
             if store.profile.goals.contains(.skin) {
