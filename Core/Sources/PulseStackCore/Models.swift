@@ -186,17 +186,22 @@ public struct Product: Codable, Identifiable, Hashable, Sendable {
     public var inPlan: Bool
     public var discarded: Bool
     public var photo: String?
+    /// Jour où le pot est entré dans le planning : il n'apparaît pas, non coché, sur les jours d'avant. nil = depuis toujours.
+    public var planSince: Day?
 
     public init(id: UUID = UUID(), name: String, brand: String = "", ingredient: Ingredient, form: Form,
                 dose: Double? = nil, doseHint: String = "", remaining: Double? = nil, expiry: Day? = nil,
-                strictDate: Bool = false, checkedOn: Day? = nil, inPlan: Bool? = nil, discarded: Bool = false, photo: String? = nil) {
+                strictDate: Bool = false, checkedOn: Day? = nil, inPlan: Bool? = nil, discarded: Bool = false, photo: String? = nil, planSince: Day? = nil) {
         self.id = id; self.name = name; self.brand = brand; self.ingredient = ingredient; self.form = form
         self.dose = dose ?? (form == .powder ? ingredient.powderDose : nil)
         self.doseHint = doseHint; self.remaining = remaining; self.expiry = expiry
         self.strictDate = strictDate; self.checkedOn = checkedOn
         self.inPlan = inPlan ?? ingredient.plannedByDefault
-        self.discarded = discarded; self.photo = photo
+        self.discarded = discarded; self.photo = photo; self.planSince = planSince
     }
+
+    /// Fait partie du planning ce jour-là.
+    public func planned(on day: Day) -> Bool { inPlan && (planSince.map { $0 <= day } ?? true) }
 
     /// Dernier jour d'utilisation estimé.
     public var limit: Day? {
@@ -293,7 +298,25 @@ public struct Settings: Codable, Equatable, Sendable {
     public var dinner = 19 * 60 + 30
     /// En déplacement : capsules d'abord.
     public var travelling = false
+    // Champs ajoutés après la première version : toujours optionnels, pour relire les anciennes données.
+    /// Heure à laquelle commence une nouvelle journée. nil = 4 h.
+    public var dayStart: Int?
+    /// Rappel du soir s'il reste des prises. nil = activé.
+    public var eveningReminder: Bool?
+    /// « jour|séance » marquées comme compétition.
+    public var competitions: Set<String>?
     public init() {}
+
+    public var dayStartHour: Int { dayStart ?? 4 }
+    public var eveningReminderOn: Bool { eveningReminder ?? true }
+
+    public func isCompetition(_ s: Session, on day: Day) -> Bool { competitions?.contains(Self.key(day, s)) ?? false }
+
+    public mutating func setCompetition(_ on: Bool, _ s: Session, on day: Day) {
+        var all = competitions ?? []
+        if on { all.insert(Self.key(day, s)) } else { all.remove(Self.key(day, s)) }
+        competitions = all.isEmpty ? nil : all
+    }
 
     static func key(_ day: Day, _ s: Session) -> String { "\(day.key)|\(s.id.uuidString)" }
 
@@ -334,7 +357,7 @@ public struct Settings: Codable, Equatable, Sendable {
             guard s.focus.supports(i) else { return false }
             switch i {
             case .maltodextrin: return s.duration >= 90
-            case .electrolytes: return s.duration >= (s.focus == .running || s.focus == .cardio ? 90 : 120)
+            case .electrolytes: return isCompetition(s, on: day) || s.duration >= (s.focus == .running || s.focus == .cardio ? 90 : 120)
             case .caffeine: return s.start < 15 * 60 // protège le sommeil
             case .whey, .collagen, .eaa, .bcaa, .arginine: return s.duration >= 30
             default: return true
@@ -403,6 +426,8 @@ public struct Profile: Codable, Equatable, Sendable {
     public var allergies = ""
     /// Ingrédients bloqués par prudence mais validés par un médecin.
     public var approved: Set<Ingredient> = []
+    /// Mange peu de produits laitiers. nil = pas encore demandé.
+    public var lowDairy: Bool?
     public init() {}
 
     /// 1,6 à 2,2 g par kg et par jour

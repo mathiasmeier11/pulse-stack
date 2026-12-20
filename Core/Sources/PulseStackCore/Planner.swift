@@ -17,6 +17,12 @@ public struct StockAlert: Identifiable, Hashable, Sendable {
     public var id: String { "\(kind.rawValue)-\(productID.uuidString)" }
 }
 
+public struct HistoryLine: Identifiable, Hashable, Sendable {
+    public var title: String, taken: Int, planned: Int
+    public var id: String { title }
+    public var ratio: Double { planned == 0 ? 1 : Double(taken) / Double(planned) }
+}
+
 public struct Suggestion: Identifiable, Hashable, Sendable {
     public var ingredient: Ingredient, reason: String
     public var id: String { ingredient.rawValue }
@@ -32,11 +38,17 @@ public struct Question: Identifiable, Hashable, Sendable {
 public enum Planner {
     static let soonDays = 60
     static let rebuyDays = 14
+    /// Jours passés qu'on peut revoir et corriger.
+    public static let historyDays = 30
+    /// Les prises sautées sont gardées un peu plus longtemps que l'historique.
+    public static let keepAdjustmentDays = 45
 
-    /// Ordre d'utilisation dans une famille : EAA avant BCAA, magnésium seul avant calcium, forme adaptée au déplacement, puis limite la plus proche.
-    static func ordered(_ products: [Product], travelling: Bool) -> [Product] {
+    /// Ordre d'utilisation dans une famille : EAA avant BCAA, magnésium seul avant calcium (l'inverse si peu de produits laitiers),
+    /// forme adaptée au déplacement, puis limite la plus proche.
+    static func ordered(_ products: [Product], travelling: Bool, lowDairy: Bool = false) -> [Product] {
         func rank(_ p: Product) -> (Int, Int, Day, String) {
-            (p.ingredient == .bcaa || p.ingredient == .calcium ? 1 : 0, travelling && !p.form.portable ? 1 : 0, p.limit ?? Day(9999, 12, 31), p.name)
+            let secondary: Ingredient = lowDairy ? .magnesium : .calcium
+            return (p.ingredient == .bcaa || p.ingredient == secondary ? 1 : 0, travelling && !p.form.portable ? 1 : 0, p.limit ?? Day(9999, 12, 31), p.name)
         }
         return products.sorted { rank($0) < rank($1) }
     }
@@ -47,9 +59,9 @@ public enum Planner {
     }
 
     static func groups(_ state: AppState, _ profile: Profile, on day: Day) -> [[Product]] {
-        let usable = state.products.filter { $0.inPlan && $0.isUsable(on: day) && profile.warning(for: $0.ingredient) == nil }
+        let usable = state.products.filter { $0.planned(on: day) && $0.isUsable(on: day) && profile.warning(for: $0.ingredient) == nil }
         return Dictionary(grouping: usable, by: groupKey).values
-            .map { ordered($0, travelling: state.settings.travelling) }
+            .map { ordered($0, travelling: state.settings.travelling, lowDairy: profile.lowDairy == true) }
     }
 
     static func applies(_ i: Ingredient, on day: Day, _ s: Settings, _ profile: Profile) -> Bool {
@@ -250,6 +262,7 @@ public enum Planner {
         if isWinter(today) || profile.age == .sixtyPlus { suggest(.vitaminD) }
         if profile.diet != .omnivore { suggest(.omega3) }
         if profile.diet == .vegan { suggest(.vitaminB12) }
+        if profile.lowDairy == true { suggest(.calcium) }
         if profile.goals.contains(.performance) {
             suggest(.creatine)
             if state.settings.sessions.contains(where: { $0.focus != .flexibility }) { suggest(.betaAlanine, "Facultatif. ") }
@@ -269,6 +282,27 @@ public enum Planner {
                 if p.remaining == nil { f.append(.remaining) }
                 return f.map { Question(productID: p.id, field: $0) }
             }
+    }
+
+    /// Part des prises cochées par complément, des jours passés seulement (aujourd'hui n'est pas fini).
+    /// Commence au premier jour coché : avant, l'app n'était pas utilisée. Jours de repos et prises sautées exclus.
+    public static func history(_ state: AppState, _ profile: Profile, today: Day, days: Int = historyDays) -> [HistoryLine] {
+        guard let first = state.logs.map(\.day).min() else { return [] }
+        var start = today.adding(days: -days)
+        if first > start { start = first }
+        var lines: [String: HistoryLine] = [:]
+        var day = start
+        while day < today {
+            for i in plan(state, profile, on: day) {
+                let title = i.product.ingredient == .other ? i.product.name : i.product.ingredient.title
+                var line = lines[title] ?? HistoryLine(title: title, taken: 0, planned: 0)
+                line.planned += 1
+                if i.taken { line.taken += 1 }
+                lines[title] = line
+            }
+            day = day.adding(days: 1)
+        }
+        return lines.values.sorted { ($0.ratio, $0.title) < ($1.ratio, $1.title) }
     }
 
     public static func text(_ d: Day) -> String { String(format: "%02d.%02d.%04d", d.day, d.month, d.year) }

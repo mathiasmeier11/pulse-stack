@@ -351,4 +351,58 @@ final class CoreTests: XCTestCase {
         let back = try JSONDecoder().decode(AppState.self, from: JSONEncoder().encode(s))
         XCTAssertEqual(back.products, s.products); XCTAssertEqual(back.settings, s.settings); XCTAssertEqual(back.logs, s.logs)
     }
+
+    func testDayStartsAt4() {
+        var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "Europe/Zurich")!
+        func at(_ h: Int, _ m: Int) -> Date { c.date(from: DateComponents(year: 2026, month: 12, day: 21, hour: h, minute: m))! }
+        XCTAssertEqual(Day.current(at(0, 26), startHour: 4, calendar: c), Day(2026, 12, 20))
+        XCTAssertEqual(Day.current(at(4, 0), startHour: 4, calendar: c), Day(2026, 12, 21))
+        XCTAssertEqual(Day.current(at(0, 26), startHour: 0, calendar: c), Day(2026, 12, 21))
+        XCTAssertEqual(Settings().dayStartHour, 4)
+    }
+
+    func testCompetitionAddsElectrolytes() {
+        var s = state()
+        s.products += Starter.purchases
+        XCTAssertFalse(Planner.plan(s, me, on: thu).contains { $0.product.ingredient == .electrolytes }, "80 min : pas d'électrolytes")
+        s.settings.setCompetition(true, s.settings.sessions[0], on: thu)
+        XCTAssertTrue(Planner.plan(s, me, on: thu).contains { $0.product.ingredient == .electrolytes && $0.slot == .during })
+        XCTAssertFalse(Planner.plan(s, me, on: Day(2026, 12, 18)).contains { $0.product.ingredient == .electrolytes }, "seulement ce jour-là")
+        s.settings.setCompetition(false, s.settings.sessions[0], on: thu)
+        XCTAssertNil(s.settings.competitions)
+    }
+
+    func testLowDairyPutsCalciumFirst() {
+        var s = state()
+        s.products += Starter.purchases
+        s.products[s.products.firstIndex { $0.ingredient == .calcium }!].inPlan = true
+        func evening(_ p: Profile) -> [Ingredient] { Planner.plan(s, p, on: sun).filter { $0.slot == .dinner }.map(\.product.ingredient) }
+        XCTAssertEqual(evening(me), [.magnesium])
+        var low = me; low.lowDairy = true
+        XCTAssertEqual(evening(low), [.calcium], "jamais les deux le même jour")
+        s.products[s.products.firstIndex { $0.ingredient == .calcium }!].remaining = 0
+        XCTAssertEqual(evening(low), [.magnesium], "le citrate prend le relais")
+        s.products.removeAll { $0.ingredient == .calcium }
+        XCTAssertTrue(Planner.suggestions(s, low, today: sun).contains { $0.ingredient == .calcium })
+    }
+
+    func testPlanSinceHidesEarlierDays() {
+        var s = state()
+        var d3 = Starter.purchases[0]; d3.planSince = thu
+        s.products.append(d3)
+        XCTAssertFalse(Planner.plan(s, me, on: wed).contains { $0.product.id == d3.id })
+        XCTAssertTrue(Planner.plan(s, me, on: thu).contains { $0.product.id == d3.id })
+    }
+
+    func testHistory() {
+        var s = state()
+        XCTAssertTrue(Planner.history(s, me, today: sun).isEmpty, "rien coché : pas d'historique")
+        // Créatine prise mercredi et jeudi, rien d'autre.
+        for d in [wed, thu] { Planner.toggle(&s, Planner.plan(s, me, on: d).first { $0.product.ingredient == .creatine }!) }
+        let h = Planner.history(s, me, today: Day(2026, 12, 18))
+        let creatine = h.first { $0.title == "Créatine" }!
+        XCTAssertEqual(creatine.taken, 2); XCTAssertEqual(creatine.planned, 2)
+        XCTAssertEqual(h.first { $0.title == "Whey" }?.planned, 2)
+        XCTAssertEqual(h.first?.ratio, 0, "le plus oublié en premier")
+    }
 }

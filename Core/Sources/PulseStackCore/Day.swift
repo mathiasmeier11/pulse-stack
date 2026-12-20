@@ -13,6 +13,12 @@ public struct Day: Codable, Hashable, Comparable, Sendable {
         self.init(c.year!, c.month!, c.day!)
     }
 
+    /// Jour « vécu » : avant `startHour` (ex. 4 h), on est encore sur la journée de la veille.
+    public static func current(_ date: Date = Date(), startHour: Int, calendar: Calendar = .current) -> Day {
+        let today = Day(date, calendar: calendar)
+        return calendar.component(.hour, from: date) < startHour ? today.adding(days: -1) : today
+    }
+
     static let utc: Calendar = {
         var c = Calendar(identifier: .gregorian)
         c.timeZone = TimeZone(secondsFromGMT: 0)!
