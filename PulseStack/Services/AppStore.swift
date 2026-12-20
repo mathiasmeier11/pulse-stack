@@ -171,7 +171,8 @@ final class AppStore {
     /// Déplace une prise oubliée ; nil = la sauter.
     func adjust(_ intake: Intake, to minutes: Int?) { update { Planner.adjust(&$0, intake, to: minutes) } }
     func restore(_ intake: Intake) { update { Planner.restore(&$0, intake) } }
-    var dropped: [Intake] { Planner.dropped(state, profile, on: today) }
+    var dropped: [Intake] { dropped(on: today) }
+    func dropped(on day: Day) -> [Intake] { Planner.dropped(state, profile, on: day) }
 
     func setRest(_ on: Bool, on day: Day) { update { $0.settings.setRest(on, on: day) } }
 

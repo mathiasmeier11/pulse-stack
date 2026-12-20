@@ -6,28 +6,41 @@ struct TodayView: View {
     @State private var asking = LaunchOptions.demo && UserDefaults.standard.bool(forKey: "ask")
 
     @State private var forgotten: Intake?
+    /// Jour affiché, en jours depuis aujourd'hui : 0 = aujourd'hui, -1 = hier.
+    @State private var offset = 0
+    /// Les prises sautées ne sont gardées que 7 jours : on ne remonte pas plus loin.
+    static let maxBack = 7
 
     var body: some View {
-        let plan = store.plan
+        let day = store.today.adding(days: offset)
+        let isToday = offset == 0
+        let plan = store.plan(on: day)
         let taken = plan.filter(\.taken).count
         TimelineView(.everyMinute) { time in
         let now = minutes(time.date)
-        let late = Set(Planner.late(plan, now: now).map(\.id))
+        let late = isToday ? Set(Planner.late(plan, now: now).map(\.id)) : []
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
+                dayBar
                 HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(store.today.date(), format: .dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: "fr_CH")))
+                        Text(day.date(), format: .dateTime.weekday(.wide).day().month(.wide).locale(Locale(identifier: "fr_CH")))
                             .foregroundStyle(Theme.muted)
-                        Text("AUJOURD'HUI").display(.largeTitle)
+                        Text(title(day)).display(.largeTitle)
                     }
                     Spacer()
                     if !plan.isEmpty { ring(taken, plan.count) }
                 }
-                if !plan.isEmpty { status(plan, late: late.count) }
-                sessions
-                if !store.questions.isEmpty { questionCard }
-                ForEach(store.alerts.filter { $0.kind <= .wontFinish }.prefix(2)) { AlertRow(alert: $0) }
+                if !isToday {
+                    Label("Jour passé : tu peux encore cocher ou décocher. Le stock suit.", systemImage: "clock.arrow.circlepath")
+                        .font(.footnote).foregroundStyle(Theme.muted)
+                }
+                if !plan.isEmpty { status(plan, late: late.count, past: !isToday) }
+                sessions(day)
+                if isToday {
+                    if !store.questions.isEmpty { questionCard }
+                    ForEach(store.alerts.filter { $0.kind <= .wontFinish }.prefix(2)) { AlertRow(alert: $0) }
+                }
                 if plan.isEmpty {
                     ContentUnavailableView("Rien à prendre", systemImage: "leaf.fill", description: Text("Ajoute tes compléments dans l'onglet Stock."))
                 }
@@ -43,11 +56,12 @@ struct TodayView: View {
                             Text(clock(intakes[0].minutes)).foregroundStyle(Theme.muted).monospacedDigit()
                         }
                         ForEach(intakes) { i in
-                            IntakeRow(intake: i, late: late.contains(i.id), onForgot: !i.taken && i.minutes <= now ? { forgotten = i } : nil)
+                            IntakeRow(intake: i, late: late.contains(i.id), onForgot: isToday && !i.taken && i.minutes <= now ? { forgotten = i } : nil)
                         }
                     }
                 }
-                if !store.dropped.isEmpty { droppedList }
+                let dropped = store.dropped(on: day)
+                if !dropped.isEmpty { droppedList(dropped, today: isToday) }
                 if let range = store.profile.proteinRange {
                     Label("Objectif protéines : \(range.lowerBound) à \(range.upperBound) g par jour, aliments compris", systemImage: "fork.knife")
                         .font(.footnote).foregroundStyle(Theme.muted)
@@ -57,6 +71,7 @@ struct TodayView: View {
         }
         }
         .background(Theme.bg)
+        .onChange(of: store.today) { offset = 0 }
         .sheet(isPresented: $asking) { QuestionsView() }
         .sheet(item: $forgotten) { CatchUpView(intake: $0) }
     }
@@ -66,12 +81,46 @@ struct TodayView: View {
         return c.hour! * 60 + c.minute!
     }
 
+    /// Flèches pour revenir sur les jours passés.
+    private var dayBar: some View {
+        HStack {
+            Button { withAnimation(.snappy) { offset -= 1 } } label: {
+                Image(systemName: "chevron.left").font(.headline).frame(width: 30, height: 30)
+            }
+            .disabled(offset <= -Self.maxBack)
+            .accessibilityLabel("Jour précédent")
+            Spacer()
+            if offset != 0 {
+                Button("Aujourd'hui") { withAnimation(.snappy) { offset = 0 } }.font(.subheadline.weight(.semibold))
+            }
+            Spacer()
+            Button { withAnimation(.snappy) { offset += 1 } } label: {
+                Image(systemName: "chevron.right").font(.headline).frame(width: 30, height: 30)
+            }
+            .disabled(offset >= 0)
+            .accessibilityLabel("Jour suivant")
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.capsule)
+        .tint(Theme.accent)
+    }
+
+    private func title(_ day: Day) -> String {
+        switch offset {
+        case 0: return "AUJOURD'HUI"
+        case -1: return "HIER"
+        default: return day.date().formatted(.dateTime.weekday(.wide).locale(Locale(identifier: "fr_CH"))).uppercased()
+        }
+    }
+
     /// Une phrase qui dit où tu en es.
-    private func status(_ plan: [Intake], late: Int) -> some View {
+    private func status(_ plan: [Intake], late: Int, past: Bool) -> some View {
         let left = plan.filter { !$0.taken }
         return HStack(spacing: 10) {
             if left.isEmpty {
-                Label("Tout est pris. Bien joué.", systemImage: "checkmark.seal.fill").foregroundStyle(Theme.accent)
+                Label(past ? "Tout était pris." : "Tout est pris. Bien joué.", systemImage: "checkmark.seal.fill").foregroundStyle(Theme.accent)
+            } else if past {
+                Label("\(left.count) non pris", systemImage: "exclamationmark.circle.fill").foregroundStyle(Theme.orange)
             } else if late > 0 {
                 Label("\(late) en retard", systemImage: "exclamationmark.circle.fill").foregroundStyle(Theme.orange)
             } else if let next = left.first {
@@ -100,14 +149,15 @@ struct TodayView: View {
         .accessibilityElement().accessibilityLabel("\(done) prises sur \(total)")
     }
 
-    @ViewBuilder private var sessions: some View {
+    @ViewBuilder private func sessions(_ day: Day) -> some View {
         let settings = store.state.settings
-        let scheduled = settings.scheduled(on: store.today)
+        let scheduled = settings.scheduled(on: day)
         if !scheduled.isEmpty {
-            let rest = settings.isRest(on: store.today)
+            let isToday = day == store.today
+            let rest = settings.isRest(on: day)
             VStack(alignment: .leading, spacing: 14) {
                 ForEach(scheduled) { s in
-                    let skipped = settings.isSkipped(s, on: store.today)
+                    let skipped = settings.isSkipped(s, on: day)
                     HStack(spacing: 12) {
                         Image(systemName: s.focus.icon).foregroundStyle(skipped ? Theme.muted : Theme.accent).frame(width: 28)
                         VStack(alignment: .leading) {
@@ -117,19 +167,19 @@ struct TodayView: View {
                         Spacer()
                         if scheduled.count > 1 {
                             Button(skipped ? "Rétablir" : "Annuler") {
-                                withAnimation(.snappy) { store.update { $0.settings.setSkipped(!skipped, s, on: store.today) } }
+                                withAnimation(.snappy) { store.update { $0.settings.setSkipped(!skipped, s, on: day) } }
                             }
                             .font(.subheadline).buttonStyle(.bordered)
                         }
                     }
                 }
                 Divider()
-                Toggle(isOn: Binding(get: { rest }, set: { on in withAnimation(.snappy) { store.setRest(on, on: store.today) } })) {
-                    Label("Je ne m'entraîne pas aujourd'hui", systemImage: "bed.double.fill").font(.subheadline.weight(.semibold))
+                Toggle(isOn: Binding(get: { rest }, set: { on in withAnimation(.snappy) { store.setRest(on, on: day) } })) {
+                    Label(isToday ? "Je ne m'entraîne pas aujourd'hui" : "Pas d'entraînement ce jour-là", systemImage: "bed.double.fill").font(.subheadline.weight(.semibold))
                 }
                 if rest {
-                    let removed = Planner.removedByRest(store.state, store.profile, on: store.today)
-                    Text(removed.isEmpty ? "Planning adapté au repos." : "Planning adapté. Retiré aujourd'hui : \(removed.map(\.title).joined(separator: ", ")).")
+                    let removed = Planner.removedByRest(store.state, store.profile, on: day)
+                    Text(removed.isEmpty ? "Planning adapté au repos." : "Planning adapté. Retiré \(isToday ? "aujourd'hui" : "ce jour-là") : \(removed.map(\.title).joined(separator: ", ")).")
                         .font(.footnote).foregroundStyle(Theme.muted)
                     Text("Ce qui reste se prend aussi un jour de repos. Malade, avec vomissements ou diarrhée ? Mets la créatine en pause par prudence et bois suffisamment.")
                         .font(.footnote).foregroundStyle(Theme.muted)
@@ -139,10 +189,10 @@ struct TodayView: View {
         }
     }
 
-    private var droppedList: some View {
+    private func droppedList(_ dropped: [Intake], today: Bool) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Sauté aujourd'hui").display(.title3)
-            ForEach(store.dropped) { i in
+            Text(today ? "Sauté aujourd'hui" : "Sauté ce jour-là").display(.title3)
+            ForEach(dropped) { i in
                 HStack(spacing: 12) {
                     ProductImage(product: i.product, size: 34).opacity(0.5)
                     Text(i.product.name).foregroundStyle(Theme.muted)
