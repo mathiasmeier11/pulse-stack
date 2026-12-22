@@ -2,4 +2,6 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>UIBackgroundModes</key><array><string>remote-notification</string></array>
+<key>SharedAppGroup</key><string>group.com.mathiasmeier.cocopiou</string>
+<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>pulsestack</string></array></dict></array>
 </dict></plist>

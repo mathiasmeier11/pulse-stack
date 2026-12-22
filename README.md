@@ -8,6 +8,7 @@ App iOS qui organise tes compléments alimentaires : quoi prendre, quand, combie
 - **Semaine** : planning calé sur tes entraînements (type, jours, heure, durée), avec choix « samedi ou dimanche ».
 - **Stock** : photo de l'étiquette, péremption, quantité restante et alertes.
 - **Questions** : l'app demande elle-même ce qui lui manque.
+- **Partage** : une autre app de la même équipe peut lire les prises des 14 prochains jours et renvoyer ce qui est coché (groupe d'apps). Le profil santé n'est jamais partagé.
 - **iCloud** : produits, photos, entraînements et prises synchronisés. Le profil santé reste sur l'appareil.
 
 ## Lancer sur ton iPhone

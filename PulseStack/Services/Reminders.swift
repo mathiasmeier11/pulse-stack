@@ -27,7 +27,9 @@ enum Reminders {
         let center = UNUserNotificationCenter.current()
         guard enabled else { center.removeAllPendingNotificationRequests(); return }
         var requests: [UNNotificationRequest] = []
-        for offset in 0..<14 {
+        // Une autre app peut se charger des rappels de prise. Ceux du stock restent ici.
+        let intakes = !Sharing.otherAppReminds
+        for offset in 0..<(intakes ? 14 : 0) {
             let day = today.adding(days: offset)
             let moments = Dictionary(grouping: Planner.plan(state, profile, on: day).filter { !$0.taken }, by: \.minutes)
             for (minutes, intakes) in moments.sorted(by: { $0.key < $1.key }) where day.date(minutes: minutes) > Date() {
@@ -37,13 +39,12 @@ enum Reminders {
         }
         requests = Array(requests.prefix(47))
         // Rappel du soir : seulement s'il reste des prises, 30 min après la dernière et pas avant 22 h.
-        if state.settings.eveningReminderOn {
+        if intakes, state.settings.eveningReminderOn {
             for offset in 0..<3 {
                 let day = today.adding(days: offset)
                 let plan = Planner.plan(state, profile, on: day)
                 let left = plan.filter { !$0.taken }
-                guard !left.isEmpty, let last = plan.map(\.minutes).max() else { continue }
-                let minutes = min(max(22 * 60, last + 30), 23 * 60 + 50)
+                guard !left.isEmpty, let minutes = Planner.eveningMinutes(plan) else { continue }
                 guard day.date(minutes: minutes) > Date() else { continue }
                 let names = left.map(\.product.ingredient.title)
                 requests.append(request("evening-\(day.key)", left.count == 1 ? "Il te reste 1 prise" : "Il te reste \(left.count) prises",

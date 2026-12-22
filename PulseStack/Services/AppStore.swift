@@ -46,14 +46,15 @@ final class AppStore {
         let test = LaunchOptions.demo || LaunchOptions.fresh
         var usesCloud = !test
         let schema = Schema([Item.self])
+        // groupContainer .none : sans lui, le groupe d'apps ferait chercher la base ailleurs et les données sembleraient perdues.
         var made: ModelContainer?
         if test {
-            made = try? ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none))
+            made = try? ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, groupContainer: .none, cloudKitDatabase: .none))
         } else {
-            made = try? ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, cloudKitDatabase: .private(Self.cloudID)))
+            made = try? ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, groupContainer: .none, cloudKitDatabase: .private(Self.cloudID)))
             if made == nil { // iCloud indisponible : l'app reste utilisable en local
                 usesCloud = false
-                made = try? ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, cloudKitDatabase: .none))
+                made = try? ModelContainer(for: schema, configurations: ModelConfiguration(schema: schema, groupContainer: .none, cloudKitDatabase: .none))
             }
         }
         guard let made else { fatalError("Impossible d'ouvrir la base de données") }
@@ -98,8 +99,19 @@ final class AppStore {
     func refresh() {
         today = currentDay()
         reload()
+        importTicks()
         reschedule()
         Task { await refreshCloudStatus() }
+    }
+
+    /// Prises cochées dans l'autre app. Le planning est partagé à nouveau avant d'oublier les coches.
+    private func importTicks() {
+        let ticks = Sharing.ticks()
+        guard !ticks.isEmpty else { return }
+        update { Planner.apply(ticks, to: &$0, profile) }
+        guard saveError == nil else { return }
+        Sharing.share(state, profile, today: today)
+        Sharing.clear(ticks)
     }
 
     /// Les écritures iCloud arrivent par rafales : on regroupe les rechargements.
@@ -290,6 +302,7 @@ final class AppStore {
 
     private func reschedule() {
         reminderTask?.cancel()
+        Sharing.share(state, profile, today: today)
         let (s, p, d, on) = (state, profile, today, reminders)
         reminderTask = Task {
             try? await Task.sleep(for: .milliseconds(400))

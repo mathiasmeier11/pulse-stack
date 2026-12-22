@@ -405,4 +405,41 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(h.first { $0.title == "Whey" }?.planned, 2)
         XCTAssertEqual(h.first?.ratio, 0, "le plus oublié en premier")
     }
+
+    func testSharedPlanMatchesTheApp() throws {
+        var s = state()
+        s.products[2].remaining = 20 // créatine nu3, 5 g par jour
+        var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(secondsFromGMT: 0)!
+        let shared = Planner.shared(s, me, today: thu, app: "Pulse Stack", link: "pulsestack://", calendar: utc)
+        let plan = Planner.plan(s, me, on: thu)
+        XCTAssertEqual(shared.doses.prefix(plan.count).map(\.id), plan.map(\.id))
+        let creatine = try XCTUnwrap(shared.doses.first { $0.product == "Créatine Creapure (nu3)" })
+        XCTAssertEqual(creatine.amount, "5 g")
+        XCTAssertEqual(creatine.moment, "Petit-déjeuner")
+        XCTAssertEqual(creatine.date, thu.date(minutes: 450, calendar: utc))
+        XCTAssertEqual(shared.validUntil, thu.adding(days: 14).date(minutes: 240, calendar: utc))
+        XCTAssertEqual(shared.recaps.first, thu.date(minutes: 22 * 60, calendar: utc))
+        XCTAssertEqual(shared.stock.first { $0.product == "Créatine Creapure (nu3)" }?.remaining, "20 g")
+        XCTAssertNil(shared.stock.first { $0.product.contains("Whey") }?.remaining)
+        s.settings.eveningReminder = false
+        XCTAssertEqual(Planner.shared(s, me, today: thu, app: "", link: "").recaps, [])
+    }
+
+    func testTicksFromTheOtherApp() throws {
+        var s = state()
+        s.products[2].remaining = 20
+        let intake = try XCTUnwrap(Planner.plan(s, me, on: thu).first { $0.product.id == s.products[2].id })
+        Planner.apply([intake.id: true, "n'importe quoi": true, "2026-12-17-0-\(UUID().uuidString)": true], to: &s, me)
+        XCTAssertEqual(s.logs.count, 1)
+        XCTAssertEqual(s.products[2].remaining, 15)
+        Planner.apply([intake.id: true], to: &s, me) // déjà pris : le stock ne baisse pas deux fois
+        XCTAssertEqual(s.products[2].remaining, 15)
+        // Pot retiré du planning entre-temps : la coche compte quand même, et s'annule.
+        s.products[2].inPlan = false
+        Planner.apply([intake.id: false], to: &s, me)
+        XCTAssertEqual(s.logs, [])
+        XCTAssertEqual(s.products[2].remaining, 20)
+        Planner.apply([intake.id: true], to: &s, me)
+        XCTAssertEqual(s.products[2].remaining, 15)
+    }
 }
