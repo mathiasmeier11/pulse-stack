@@ -421,6 +421,12 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(shared.recaps.first, thu.date(minutes: 22 * 60, calendar: utc))
         XCTAssertEqual(shared.stock.first { $0.product == "Créatine Creapure (nu3)" }?.remaining, "20 g")
         XCTAssertNil(shared.stock.first { $0.product.contains("Whey") }?.remaining)
+        // Tous les pots y sont, ceux hors planning compris, sauf les pots jetés ou vides.
+        XCTAssertEqual(shared.stock.count, s.products.count)
+        XCTAssertEqual(shared.stock.first { $0.product == "L-Arginine (nu3)" }?.planned, false)
+        XCTAssertEqual(shared.stock.first { $0.product == "Créatine Creapure (nu3)" }?.planned, true)
+        s.products[0].discarded = true; s.products[1].remaining = 0
+        XCTAssertEqual(Planner.shared(s, me, today: thu, app: "", link: "").stock.count, s.products.count - 2)
         s.settings.eveningReminder = false
         XCTAssertEqual(Planner.shared(s, me, today: thu, app: "", link: "").recaps, [])
     }

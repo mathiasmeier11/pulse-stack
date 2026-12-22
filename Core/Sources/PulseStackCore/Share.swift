@@ -7,7 +7,7 @@ public struct SharedPlan: Codable, Equatable, Sendable {
         public var id: String, date: Date, moment: String, product: String, amount: String, taken: Bool
     }
     public struct Stock: Codable, Equatable, Sendable {
-        public var product: String, remaining: String?, lastsUntil: Date?, isLow: Bool
+        public var product: String, remaining: String?, lastsUntil: Date?, isLow: Bool, planned: Bool
     }
     public var version = 1
     public var app: String
@@ -43,6 +43,15 @@ extension Planner {
         }
         let low = Set(alerts(state, profile, today: today).filter { $0.kind == .rebuy }.map(\.productID))
         let finish = finishDates(state, profile, today: today)
+        let used = groups(state, profile, on: today).flatMap { $0 }
+        let usedIDs = Set(used.map(\.id))
+        let others = state.products.filter { !$0.discarded && $0.remaining != 0 && !usedIDs.contains($0.id) }
+        func stock(_ products: [Product], planned: Bool) -> [SharedPlan.Stock] {
+            products.map { p in
+                SharedPlan.Stock(product: fullName(p), remaining: p.remaining.map { p.text(for: $0) },
+                                 lastsUntil: finish[p.id]?.date(calendar: calendar), isLow: low.contains(p.id), planned: planned)
+            }.sorted { $0.product < $1.product }
+        }
         return SharedPlan(
             app: app, link: link,
             validUntil: today.adding(days: sharedDays).date(minutes: startHour * 60, calendar: calendar),
@@ -53,10 +62,7 @@ extension Planner {
             },
             recaps: state.settings.eveningReminderOn
                 ? days.prefix(recapDays).compactMap { day, plan in eveningMinutes(plan).map { day.date(minutes: $0, calendar: calendar) } } : [],
-            stock: groups(state, profile, on: today).flatMap { $0 }.map { p in
-                SharedPlan.Stock(product: fullName(p), remaining: p.remaining.map { p.text(for: $0) },
-                                 lastsUntil: finish[p.id]?.date(calendar: calendar), isLow: low.contains(p.id))
-            }.sorted { $0.product < $1.product })
+            stock: stock(used, planned: true) + stock(others, planned: false))
     }
 
     static func fullName(_ p: Product) -> String { p.brand.isEmpty ? p.name : "\(p.name) (\(p.brand))" }
